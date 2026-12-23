@@ -5600,3 +5600,12 @@ body.cadstudio-route > main {
 .cadstudio-app[data-wattr-workspace="dark"] .ws-mtabs{background:var(--w-base);border-color:var(--w-rule);}
 .cadstudio-app[data-wattr-workspace="dark"] .ws-mtabs button{background:var(--w-rail);border-color:var(--w-rule);color:var(--w-muted);}
 .cadstudio-app[data-wattr-workspace="dark"] .ws-mtabs button[aria-pressed=true]{background:var(--w-selected);color:var(--w-accent);}
+/* Exact committed multi-body models use the same workspace palette. */
+.cadstudio-app[data-wattr-workspace="dark"] .body-row{background:var(--w-raised);border-color:var(--w-rule);color:var(--w-text);}
+.cadstudio-app[data-wattr-workspace="dark"] .body-row.is-selected{background:var(--w-selected);border-color:#42675d;box-shadow:none;}
+.cadstudio-app[data-wattr-workspace="dark"] .body-row.is-active .body-select::before{color:var(--w-accent);}
+.cadstudio-app[data-wattr-workspace="dark"] .body-row.is-failed{border-color:#ad7666;background:var(--w-error-surface);}
+.cadstudio-app[data-wattr-workspace="dark"] .body-row :is(button,input){background:var(--w-base);border-color:var(--w-rule);color:var(--w-muted);}
+.cadstudio-app[data-wattr-workspace="dark"] .body-row .body-select{background:transparent;color:var(--w-text);}
+.cadstudio-app[data-wattr-workspace="dark"] .body-row button:not(:disabled):hover{background:var(--w-hover);color:var(--w-accent);}
+.cadstudio-app[data-wattr-workspace="dark"] .body-row small{color:var(--w-muted);}

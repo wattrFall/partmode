@@ -26031,6 +26031,9 @@
     };
     const discard = () => {
       if (pending) {
+        if (pending.cameraBefore && !pending.keepCamera) {
+          camera.position.copy(pending.cameraBefore.position);orbit.target.copy(pending.cameraBefore.target);camera.near=pending.cameraBefore.near;camera.far=pending.cameraBefore.far;camera.updateProjectionMatrix();orbit.update();requestSceneRender();
+        }
         pending.service.cancelPreview(pending.preview.previewId);
         if (v6VisiblePreview?.previewId === pending.preview.previewId) cancelV6PreviewRecord();
       }
@@ -26086,6 +26089,24 @@
       return value;
     };
     function buildOperation(proposal) {
+      if (proposal.action === 'hall-concept') {
+        if (documentHasContent()) throw new Error('Start an empty part before previewing the illustrative hall. Existing CAD will not be overwritten.');
+        // Fixed bounded concept, not arbitrary model-supplied coordinates.
+        const expected={id:'illustrative-hall-v1',floorWidth:8000,floorDepth:5000,displayBase:80,rackWidth:600,rackDepth:1000,rackHeight:2000,columns:4,rows:2,columnPitch:1000,rowPitch:2200};
+        const plan=proposal.plan;
+        if(!plan||Object.keys(expected).some(k=>plan[k]!==expected[k]))throw new Error('Unrecognized concept assumptions. Ask for the reviewed example again.');
+        const operations=[];
+        const box=(name,x,y,width,depth,z,height)=>({kind:'feature.extrude',input:{name,bodyName:name,resultPolicy:{kind:'new-body',bodyName:name},sketch:{shapes:[{kind:'rect',x,y,w:width,h:depth}],z},h:height}});
+        operations.push(box('Illustrative display base (not structural)',0,0,plan.floorWidth,plan.floorDepth,0,plan.displayBase));
+        for(let row=0;row<plan.rows;row++)for(let col=0;col<plan.columns;col++){
+          const x=(col-(plan.columns-1)/2)*plan.columnPitch,y=(row-(plan.rows-1)/2)*plan.rowPitch;
+          if(Math.abs(x)+plan.rackWidth/2>plan.floorWidth/2||Math.abs(y)+plan.rackDepth/2>plan.floorDepth/2)throw new Error('Concept envelope does not fit the floor.');
+          const n=row*plan.columns+col+1;
+          operations.push(box('Generic rack envelope '+String(n).padStart(2,'0'),x,y,plan.rackWidth,plan.rackDepth,plan.displayBase,plan.rackHeight));
+        }
+        if(plan.columnPitch<plan.rackWidth||plan.rowPitch<plan.rackDepth)throw new Error('Concept envelope geometry overlaps.');
+        return {operations,label:'Illustrative hall · 8 × 5 m floor + eight generic racks (not engineered)',hall:true,volumes:[plan.floorWidth*plan.floorDepth*plan.displayBase,...Array(plan.rows*plan.columns).fill(plan.rackWidth*plan.rackDepth*plan.rackHeight)]};
+      }
       if (proposal.action === 'parameter') {
         if (typeof proposal.name !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(proposal.name)) throw new Error('Invalid parameter name.');
         const value = dimension(proposal.value);
@@ -26134,19 +26155,20 @@
         const proposal = await result.json();
         controller.signal.throwIfAborted();
         if (!result.ok) throw new Error(proposal.message || 'Local model request failed.');
-        requested.dataset.state='done';step(proposal.source==='confirmed-dimensions'?'Confirmed dimensions accepted':'Local model responded');
+        requested.dataset.state='done';
+        step(proposal.source==='confirmed-dimensions'?'Confirmed dimensions accepted':proposal.source==='concept-assumptions'?'Illustrative assumptions prepared':proposal.source==='concept-confirmation'?'Concept assumptions accepted':proposal.source==='concept-clarification'?'No confirmed layout':'Local model responded');
         if (proposal.action === 'answer') {
           endActivity();append(String(proposal.message || ''));hideWelcome();return;
         }
-        const modelText=String(proposal.message || '');
         const validation=step('Checking typed CAD operation','running');
         if (attachment) removeAttachment();
         function unchanged() { return idle() && projectId === base.projectId && commandRevision === base.revision && currentDocumentHash() === base.hash && !v6VisiblePreview; }
         if (!unchanged()) throw new Error('Document changed while the model was responding. Ask again.');
-        const { operation, label } = buildOperation(proposal);
+        const built = buildOperation(proposal);
+        const {label}=built, operations=built.operations||[built.operation];
         const transaction = { transactionId: 'local-agent-' + newId(), label, expectedRevision: base.revision,
-          atomic: true, operations: [operation], metadata: { actor: 'agent', clientLabel: 'Local sidebar' } };
-        const permissions = { granted: ['project.edit'], projectIds: [base.projectId], operationKinds: [operation.kind] };
+          atomic: true, operations, metadata: { actor: 'agent', clientLabel: 'Local sidebar' } };
+        const permissions = { granted: ['project.edit'], projectIds: [base.projectId], operationKinds: [...new Set(operations.map(operation=>operation.kind))] };
         service = await ensureLiveAgentService();
         preview = await service.preview(transaction, permissions);
         controller.signal.throwIfAborted();
@@ -26157,13 +26179,32 @@
         const rendered = await isolatedKernelCall('rebuild', documentRevision, { document: candidate.project });
         controller.signal.throwIfAborted();
         if (!unchanged() || rendered.errors?.length || rendered.effectiveDocumentHash !== candidateHash) throw new Error('Exact detached preview could not be rendered for the current document.');
+        if(built.hall){
+          const actual=(rendered.bodies||[]).map(body=>{
+            if(body.error || body.geometry?.valid!==true || body.geometry?.brepValid!==true || body.geometry?.solidCount!==1 || !body.mesh)throw new Error('Concept body failed exact geometry validation.');
+            return Number(body.geometry.volume);
+          }).sort((a,b)=>a-b);
+          const expected=[...built.volumes].sort((a,b)=>a-b);
+          if(actual.length!==expected.length||actual.some((volume,index)=>Math.abs(volume-expected[index])>Math.max(1,expected[index]*1e-7)))throw new Error('Concept geometry does not match the confirmed envelope dimensions.');
+        }
         v6VisiblePreview = { ...deepCopy(preview), visible: true, projectionProfile: VISIBLE_PROJECTION_PROFILE, transaction: deepCopy(transaction), transactionHash: 'fnv1a32:' + v6StableHash(transaction), highlightedEntities: [] };
         setV8PassivePreviewGeometry(rendered.bodies || [], { evidenceDocumentHash: rendered.effectiveDocumentHash });
         hideWelcome();
         requestSceneRender();
-        pending = { base, service, preview, permissions, label };
+        let cameraBefore=null;
+        if (built.hall && v8PassivePreviewGroup) {
+          cameraBefore={position:camera.position.clone(),target:orbit.target.clone(),near:camera.near,far:camera.far};
+          partGroup.updateMatrixWorld(true);
+          const bounds=new THREE.Box3().setFromObject(v8PassivePreviewGroup);
+          const center=bounds.getCenter(new THREE.Vector3()),radius=Math.max(1,bounds.getSize(new THREE.Vector3()).length()/2);
+          const angle=THREE.MathUtils.degToRad(camera.fov)/2, horizontal=Math.atan(Math.tan(angle)*camera.aspect);
+          const distance=radius/Math.sin(Math.min(angle,horizontal))*1.12;
+          const direction=new THREE.Vector3(1,.8,1.15).normalize();
+          orbit.target.copy(center);camera.position.copy(center).add(direction.multiplyScalar(distance));camera.near=Math.max(.1,radius/300);camera.far=Math.max(8000,distance+radius*4);camera.updateProjectionMatrix();orbit.update();requestSceneRender();
+        }
+        pending = { base, service, preview, permissions, label, cameraBefore };
         exact.dataset.state='done';step('Preview ready; awaiting your approval');
-        endActivity();append('Proposed (not applied): '+modelText);
+        endActivity();append('Proposed (not applied): '+label+'. The exact preview is visible; Apply is required to change the document.');
         $('bw-local-agent-evidence').textContent = label + ' · exact kernel validated · revision ' + base.revision + '. Project has not changed.';
       } catch (error) {
         if (preview && !pending) {
@@ -26211,6 +26252,7 @@
       sync();
       try {
         const receipt = await record.service.commit(record.preview.previewId, record.base.revision, record.permissions);
+        record.keepCamera=true;
         append('Applied: ' + record.label + '. Use Undo to revert.');
       } catch (error) {
         append('Apply result: ' + String(error.message || error) + '. Inspect the current document before retrying.');

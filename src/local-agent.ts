@@ -107,6 +107,26 @@ function confirmedGeometry(prompt: string) {
   if (cylinder && bounded(cylinder.slice(1))) return {action: 'cylinder', message:'Using your confirmed diameter and height, not inferred measurements.', diameter:Number(cylinder[1]), height:Number(cylinder[2])};
   return null;
 }
+// An illustrative, deliberately incomplete space-planning fixture. These are
+// not customer specifications, code/engineering clearances or equipment data.
+export const HALL_CONCEPT = Object.freeze({
+  id:'illustrative-hall-v1', floorWidth:8000, floorDepth:5000, displayBase:80,
+  rackWidth:600, rackDepth:1000, rackHeight:2000, columns:4, rows:2,
+  columnPitch:1000, rowPitch:2200,
+});
+export const HALL_ASSUMPTIONS = 'Illustrative concept assumptions (not your specifications): 8 × 5 m floor footprint, 80 mm display-only base, eight generic 600 × 1000 × 2000 mm rack envelopes in two rows of four, with 1000 mm column pitch and 2200 mm row pitch. These dimensions are only visual placeholders, not engineering, service-clearance, load, cooling, electrical or safety specifications. If this example is acceptable, say “proceed with this layout” to prepare an editable exact CAD preview. Nothing has been created yet.';
+const NO_LAYOUT = 'No CAD geometry has been created or edited. I can propose an illustrative floor-and-rack concept with clearly identified assumptions, or use dimensions you provide. Cooling, power, service clearances and compliance are not modeled. Would you like an example layout?';
+function safeDiscussion(message: string, contextDataHall: boolean, history: {role: string,content: string}[], prompt: string) {
+  // A discussion result has no authority to claim a CAD operation or supply
+  // engineering specifications. Conservative wording guard, not model trust.
+  const actionClaim = /\b(?:created|built|generated|completed|constructed|rendered|modelled|modeled|started building|added|prepared the drawing|ready to use)\b|\b(?:i(?:'ll| will| am going to)|we(?:'ll| will))\s+(?:now\s+)?(?:build|create|generate|model|add|render|design|draw|start)\b/i;
+  const suppliedNumbers=new Set([prompt,...history.filter(t=>t.role==='user').map(t=>t.content)].flatMap(t=>t.match(/\d+(?:\.\d+)?/g)||[]));
+  const inventedNumber=contextDataHall && (message.match(/\d+(?:\.\d+)?/g)||[]).some(n=>!suppliedNumbers.has(n));
+  if(actionClaim.test(message)||inventedNumber) return contextDataHall
+    ? 'No CAD geometry has been created or edited. Let’s clarify the hall layout: what footprint, rack quantity and rack arrangement do you need? If you do not know these yet, I can propose a clearly labeled illustrative concept for your review.'
+    : 'No CAD geometry has been created or edited. I can discuss this design or prepare an exact preview once you give a supported operation and confirmed dimensions. What would you like to clarify?';
+  return 'Discussion only — no CAD geometry has changed. '+message;
+}
 export async function proposeLocalCad(value: unknown, transport: typeof fetch = fetch, signal?: AbortSignal) {
   const input = record(value);
   if (!validName(input.model) || typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 2000 ||
@@ -136,6 +156,19 @@ export async function proposeLocalCad(value: unknown, transport: typeof fetch = 
     if (!models.includes(input.model)) throw new Error('Select an installed local model. Model downloads and cloud models are not supported here.');
     if (image && !await supportsVision(input.model, transport)) throw new Error('This installed model does not report image support. Choose a vision-capable local model or remove the picture and type measurements.');
     signal?.throwIfAborted();
+    if (contextDataHall && !image) {
+      const lastAssistant=history.at(-1);
+      const accepted=/^\s*(?:proceed|go ahead|build it|create it|use this layout|yes)\b/i.test(input.prompt)&&!/\b(?:do not|don['’]?t|not yet|no thanks|hold off|not proceed)\b/i.test(input.prompt);
+      if (accepted && lastAssistant?.role==='assistant' && lastAssistant.content===HALL_ASSUMPTIONS) {
+        return {action:'hall-concept',source:'concept-confirmation',plan:{...HALL_CONCEPT},message:'Your approved illustrative assumptions are ready for exact preview. This is a conceptual floor and rack-envelope layout only, not a complete engineered data hall.'};
+      }
+      if (/\b(?:don['’]?t know|do not know|come up with|make up|illustrative example|example layout|assume|choose for me)\b/i.test(input.prompt)) {
+        return {action:'answer',source:'concept-assumptions',message:HALL_ASSUMPTIONS};
+      }
+      if (accepted && !/\b(?:box|block|cylinder|parameter)\b.*\d.*\bmm\b/i.test(input.prompt)) {
+        return {action:'answer',source:'concept-clarification',message:NO_LAYOUT};
+      }
+    }
     // A clearly specified primitive does not require the model to reparse
     // numerical values. Image-derived geometry still needs an explicit confirm.
     if (!image || /^confirm (box|cylinder) /i.test(input.prompt.trim())) {
@@ -158,8 +191,8 @@ export async function proposeLocalCad(value: unknown, transport: typeof fetch = 
       return v;
     };
     const message = proposal.message.slice(0, 1000);
-    if (image) return { action:'answer', message: 'Image reading (unverified): ' + message + '\nTo create geometry, confirm the measurements: “confirm box 40 x 30 x 8 mm” (width × depth × height) or “confirm cylinder 30 x 8 mm” (diameter × height). Only confirmed dimensions are used.' };
-    if (discussionOnly && action !== 'answer') return {action:'answer',message:contextDataHall ? 'Let’s keep clarifying the data hall rather than create guessed geometry. What rack footprint and aisle or service clearances do you need to accommodate? If you have a plan or rough sketch, attach it so we can discuss the layout.' : 'I need a clear geometry request with confirmed dimensions before creating a CAD preview. What would you like to model?'};
+    if (image) return { action:'answer', message: 'Image reading (unverified): ' + safeDiscussion(message,false,history,input.prompt) + '\nTo create geometry, confirm the measurements: “confirm box 40 x 30 x 8 mm” (width × depth × height) or “confirm cylinder 30 x 8 mm” (diameter × height). Only confirmed dimensions are used.' };
+    if (discussionOnly && action !== 'answer') return {action:'answer',message:contextDataHall ? 'No CAD geometry has changed. Let’s keep clarifying the data hall rather than create guessed geometry. What rack footprint and aisle or service clearances do you need to accommodate? If you have a plan or rough sketch, attach it so we can discuss the layout.' : 'I need a clear geometry request with confirmed dimensions before creating a CAD preview. What would you like to model?'};
     const supplied = [...input.prompt.matchAll(/\d+(?:\.\d+)?/g)].map(m=>Number(m[0]));
     const confirmedValues = (keys:string[]) => keys.every(key => {
       const n=number(key);const index=supplied.indexOf(n);if(index<0)return false;supplied.splice(index,1);return true;
@@ -171,6 +204,6 @@ export async function proposeLocalCad(value: unknown, transport: typeof fetch = 
       if (typeof proposal.name !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(proposal.name)) throw new Error('Invalid parameter name.');
       return confirmedValues(['value']) ? { action, message, name: proposal.name, value: number('value') } : clarify;
     }
-    return { action: 'answer', message };
+    return { action: 'answer', message:safeDiscussion(message,contextDataHall,history,input.prompt) };
   } finally { busy = false; }
 }
