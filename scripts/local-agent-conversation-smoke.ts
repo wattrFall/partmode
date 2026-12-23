@@ -28,6 +28,28 @@ try {
     if(await page.$('#pm-cookie-essential')) {const visible=await page.$eval('#pm-cookie-essential',el=>!!(el as HTMLElement).offsetParent);if(visible)await page.click('#pm-cookie-essential');}
   };
   await page.goto(server.url,{waitUntil:'domcontentloaded'});await ready();
+  const theme=await page.evaluate(()=>{
+    const selectors=['.ws-appbar','.ws-workspaces button','.wsr-btn .wsr-label','.ws-tree-document b','#bw-local-agent-prompt','.ws-status'];
+    const fonts=selectors.map(s=>getComputedStyle(document.querySelector(s)!).fontFamily);
+    const colors=['.ws-appbar','.ws-ribbon-panel:not([hidden])','.ws-tree','#bw-local-agent','.ws-status'].map(s=>getComputedStyle(document.querySelector(s)!).backgroundColor);
+    return {fonts,colors,mode:(document.querySelector('.cadstudio-app') as HTMLElement).dataset.wattrWorkspace};
+  });
+  assert.equal(theme.mode,'dark');
+  assert.equal(new Set(theme.fonts).size,1);
+  const contrast=await page.evaluate(()=>{
+    const rgb=(value:string)=>value.match(/\d+/g)!.slice(0,3).map(Number);
+    const lum=(value:string)=>rgb(value).map(n=>{const x=n/255;return x<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4)}).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i]!,0);
+    const app=getComputedStyle(document.querySelector('.cadstudio-app')!);
+    const base=lum(app.getPropertyValue('--w-base').trim().replace(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i,(_,r,g,b)=>'rgb('+[r,g,b].map(x=>parseInt(x,16)).join(',')+')'));
+    return ['--w-text','--w-muted','--w-dim'].map(key=>{
+      const color=app.getPropertyValue(key).trim().replace(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i,(_,r,g,b)=>'rgb('+[r,g,b].map(x=>parseInt(x,16)).join(',')+')');
+      return (lum(color)+.05)/(base+.05);
+    });
+  });
+  assert.ok(contrast.every(r=>r>=4.5),'Text contrast against dark base: '+contrast);
+  for(const color of theme.colors) {const values=color.match(/\d+/g)!.slice(0,3).map(Number);assert.ok(Math.max(...values)<60, 'Dark surface expected: '+color);}
+  console.log('Workspace: one shared font family; title, ribbon, tree, assistant and status dark.',theme.colors);
+  if(process.env.PARTMODE_FIRST_RUN_SCREENSHOT)await page.screenshot({path:process.env.PARTMODE_FIRST_RUN_SCREENSHOT as `${string}.png`});
   await page.select('#bw-local-agent-model','qwen2.5:7b-instruct');
   const initial=await page.evaluate(()=>(window as any).__bwStudio.canonicalHash());
   async function send(prompt:string){
@@ -77,6 +99,9 @@ try {
   await page.waitForFunction(()=>(window as any).__bwStudio.bodyResults().some((b:any)=>b.geometry?.brepValid===true&&b.geometry?.solidCount===1&&Math.abs(b.geometry.volume-9600)<1),{timeout:90000});
   const priorWidth=await page.$eval('#bw-side',el=>el.getBoundingClientRect().width);await page.focus('#bw-local-agent-resize');await page.keyboard.press('ArrowLeft');assert.ok((await page.$eval('#bw-side',el=>el.getBoundingClientRect().width))>priorWidth);
   await page.click('#bw-local-agent-properties');await page.waitForSelector('#bw-local-agent-return',{visible:true});await page.click('#bw-local-agent-return');
+  await page.setViewport({width:1024,height:768});
+  const bounds=await page.evaluate(()=>({canvas:document.querySelector('#bw-studio')!.getBoundingClientRect().width,sidebar:document.querySelector('#bw-side')!.getBoundingClientRect().width,overflow:document.documentElement.scrollWidth-window.innerWidth}));
+  assert.ok(bounds.canvas>250 && bounds.sidebar>=280 && bounds.overflow<=1,'Intermediate workspace overflow: '+JSON.stringify(bounds));
   await page.setViewport({width:390,height:844});await page.click('#bw-local-agent-mobile');await page.waitForSelector('#bw-local-agent[data-mobile-open="true"]',{visible:true});
   if(process.env.PARTMODE_CONVERSATION_MOBILE_SCREENSHOT) await page.screenshot({path:process.env.PARTMODE_CONVERSATION_MOBILE_SCREENSHOT as `${string}.png`});
   console.log('Actual Qwen conversation, history reload, injected network error + real retry, user stop, exact primitive and mobile passed.');

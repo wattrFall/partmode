@@ -95,7 +95,6 @@ try {
   await page.waitForSelector('#bw-local-agent-review:not([hidden])',{visible:true,timeout:120000});
   assert.equal(await page.evaluate(()=>(window as any).__bwStudio.passiveAgentPreview()?.renderedBodies),1);
   assert.equal(await page.evaluate(()=>(window as any).__bwStudio.canonicalHash()),before);
-  if (process.env.PARTMODE_VISION_LIGHT_SCREENSHOT) { await page.click('#bw-local-agent-theme'); await page.screenshot({path:process.env.PARTMODE_VISION_LIGHT_SCREENSHOT as `${string}.png`}); await page.click('#bw-local-agent-theme'); }
   if (process.env.PARTMODE_VISION_SCREENSHOT) await page.screenshot({path:process.env.PARTMODE_VISION_SCREENSHOT as `${string}.png`});
   await page.click('#bw-local-agent-apply');
   await page.waitForFunction(()=>(window as any).__bwStudio.bodyResults().some((b:any)=>!b.error && b.geometry?.valid===true && b.geometry?.brepValid===true && b.geometry?.solidCount===1 && Math.abs(b.geometry.volume-9600)<1),{timeout:90000});

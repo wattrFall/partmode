@@ -28,6 +28,8 @@
     if (!sticky) say.t = setTimeout(() => (el.hidden = true), 6000);
   };
   const appEl = document.querySelector('.cadstudio-app');
+  const wattrWorkspace = location.hostname==='127.0.0.1' && Boolean(document.querySelector('meta[name="partmode-local-agent"][content="enabled"]'));
+  if(wattrWorkspace) appEl.dataset.wattrWorkspace='dark';
   const helpDialog = $('bw-help');
   const SEEDED = 'bw-studio-v2-seeded';
   const WELCOME = 'bw-studio-welcome-v1';
@@ -745,7 +747,7 @@
   shadowReceiver.visible = false;
   shadowReceiver.userData.sceneShadowReceiver = true;
   scene.add(shadowReceiver);
-  const grid = new THREE.GridHelper(200, 40, 0x567089, 0x2b3b4b);
+  const grid = new THREE.GridHelper(200, 40, wattrWorkspace ? 0x52615e : 0x567089, wattrWorkspace ? 0x343c3b : 0x2b3b4b);
   scene.add(grid);
   function syncConstructionGridVisibility() {
     const assemblyRoot = v5RuntimeTools.isStudioV5Project(doc) && doc.rootDocument?.kind === 'assembly';
@@ -4683,8 +4685,8 @@
       }
       geometry.setIndex(new THREE.BufferAttribute(triangles, 1));
       const material = new THREE.MeshStandardMaterial({
-        color: 0x44b9ff,
-        emissive: 0x072943,
+        color: wattrWorkspace ? 0x74c1b0 : 0x44b9ff,
+        emissive: wattrWorkspace ? 0x133831 : 0x072943,
         transparent: true,
         opacity: 0.42,
         depthWrite: false,
@@ -23750,7 +23752,7 @@
     renderer.shadowMap.enabled = activeSceneRenderState.shadowMap;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.needsUpdate = true;
-    scene.background = new THREE.Color(preset.background);
+    scene.background = new THREE.Color(wattrWorkspace && activeSceneRenderState.preset && settings?.preset === 'studio' ? '#141718' : preset.background);
     applyStudioEnvironment(preset);
     scene.environmentIntensity = activeSceneRenderState.realView ? 1.08 : 0.9;
     hemiLight.color.set(preset.skyColor);
@@ -23765,7 +23767,7 @@
     syncConstructionGridVisibility();
     const gridMaterials = Array.isArray(grid.material) ? grid.material : [grid.material];
     for (const [index, material] of gridMaterials.entries()) {
-      material.color.set(index === 0 ? preset.gridColor : preset.gridColor);
+      material.color.set(wattrWorkspace && settings?.preset === 'studio' ? '#a4aeab' : preset.gridColor);
       material.opacity = activeSceneRenderState.realView ? 0.58 : 1;
       material.transparent = material.opacity < 1;
       material.needsUpdate = true;
@@ -25922,16 +25924,7 @@
     });
     handle.addEventListener('keydown',event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();setWidth(side.getBoundingClientRect().width+(event.key==='ArrowLeft'?20:-20));}});
 
-    // Default follows the surrounding CAD palette; optional session-only override.
-    const themeButton = $('bw-local-agent-theme');
-    const surrounding = getComputedStyle(panel.parentElement).backgroundColor.match(/\d+(?:\.\d+)?/g)?.slice(0,3).map(Number);
-    panel.dataset.chatTheme = 'light';
-    try { panel.dataset.chatTheme=localStorage.getItem('partmode-local-assistant-theme') || 'light'; } catch {}
-    themeButton.addEventListener('click', () => {
-      panel.dataset.chatTheme = panel.dataset.chatTheme === 'dark' ? 'light' : 'dark';
-      try {localStorage.setItem('partmode-local-assistant-theme',panel.dataset.chatTheme);} catch {}
-      themeButton.setAttribute('aria-label', 'Switch assistant to ' + (panel.dataset.chatTheme === 'dark' ? 'light' : 'dark') + ' theme');
-    });
+    panel.dataset.chatTheme='dark';
     const thumbnail = $('bw-local-agent-thumbnail');
     const fileInput = $('bw-local-agent-file');
     const visionModels = new Set();
@@ -26059,7 +26052,9 @@
         for (const name of data.models || []) {
           const option = document.createElement('option');
           option.value = name;
-          option.textContent = name + (visionModels.has(name) ? ' · vision' : ' · text');
+          const displayNames={'qwen2.5:7b-instruct':'Qwen 2.5 7B','qwen3-vl:4b-instruct':'Qwen 3-VL 4B','phi3:mini':'Phi 3 Mini','gemma:2b':'Gemma 2B'};
+          option.textContent = (displayNames[name] || name) + (visionModels.has(name) ? ' · vision' : ' · text');
+          option.title=name;
           model.appendChild(option);
         }
         model.value = Array.from(model.options).some(o => o.value === selected)
