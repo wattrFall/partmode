@@ -25,6 +25,7 @@ import {
 import { HeadlessSessionManager } from './headless-sessions.js';
 import type { PartModeHelpManifest } from './help.js';
 import { handleMcpRequest, MCP_PROTOCOL_VERSION } from './mcp.js';
+import { installedLocalModels, proposeLocalCad } from './local-agent.js';
 import { RelayError, RelayHub, type AgentIdentity } from './relay-hub.js';
 
 export interface ReleaseFileEntry {
@@ -73,6 +74,7 @@ interface ApiContext {
   publicOrigin?: string;
   googleAuth: GoogleAuthService | null;
   authLimiter: FixedWindowLimiter;
+  localAgentEnabled: boolean;
 }
 
 class HttpError extends Error {
@@ -1003,6 +1005,26 @@ function requestHandler(
       const url = new URL(req.url ?? '/', 'http://partmode.local');
       const path = url.pathname;
 
+      if (path === '/api/v1/local-agent') {
+        if (!context.localAgentEnabled) throw new HttpError(404, 'LOCAL_AGENT_DISABLED', 'Local agent is disabled.');
+        if (!['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '') ||
+            !/^127\.0\.0\.1(?::[0-9]{1,5})?$/.test(req.headers.host || '') ||
+            req.headers['x-partmode-local-agent'] !== '1') {
+          throw new HttpError(403, 'LOCAL_AGENT_ORIGIN', 'Local-only agent request rejected.');
+        }
+        if (req.method === 'GET') {
+          if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') throw new HttpError(403, 'LOCAL_AGENT_ORIGIN', 'Cross-site request rejected.');
+          try { sendJson(req, res, 200, { models: await installedLocalModels() }); }
+          catch { throw new HttpError(503, 'LOCAL_MODEL_UNAVAILABLE', 'Start Ollama and try again.'); }
+          return;
+        }
+        if (req.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.', 'GET, POST');
+        exactOriginRequired(req);
+        const input = await readJson(req, 24 * 1024);
+        try { sendJson(req, res, 200, await proposeLocalCad(input)); }
+        catch (error) { throw new HttpError(422, 'LOCAL_PROPOSAL_FAILED', error instanceof Error ? error.message : 'Local proposal failed.'); }
+        return;
+      }
       if (path === '/mcp') {
         await handleMcp(req, res, context);
         return;
@@ -1035,7 +1057,8 @@ function requestHandler(
         throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.', 'GET, HEAD');
       }
       if (path === '/') {
-        send(req, res, 200, 'text/html; charset=utf-8', indexHtml, 'public, max-age=0, must-revalidate');
+        const page = context.localAgentEnabled ? Buffer.from(indexHtml.toString('utf8').replace('</head>', '<meta name="partmode-local-agent" content="enabled"></head>')) : indexHtml;
+        send(req, res, 200, 'text/html; charset=utf-8', page, context.localAgentEnabled ? 'no-store' : 'public, max-age=0, must-revalidate');
         return;
       }
       if (path === '/help/' || path === '/help.html') {
@@ -1197,6 +1220,7 @@ export async function startPartModeServer(
     help,
     googleAuth,
     authLimiter: new FixedWindowLimiter(),
+    localAgentEnabled: process.env.PARTMODE_LOCAL_AGENT === '1' && host === '127.0.0.1' && !publicOrigin && process.env.NODE_ENV !== 'production',
     ...(publicOrigin ? { publicOrigin } : {}),
   };
   const handler = requestHandler(

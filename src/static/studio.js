@@ -25853,6 +25853,178 @@
   });
   $('bw-welcome-open')?.addEventListener('click', () => $('bw-open-file')?.click());
 
+  // Local assistant uses the same exact preview/commit boundary as typed agents.
+  // A model can propose a narrow operation, never execute JS or commit it.
+  async function initLocalAgentSidebar() {
+    if (location.hostname !== '127.0.0.1' || !document.querySelector('meta[name="partmode-local-agent"][content="enabled"]')) return;
+    const panel = $('bw-local-agent');
+    if (!panel) return;
+    const model = $('bw-local-agent-model');
+    const sendButton = $('bw-local-agent-send');
+    const review = $('bw-local-agent-review');
+    const log = $('bw-local-agent-log');
+    const input = $('bw-local-agent-prompt');
+    const headers = { 'x-partmode-local-agent': '1' };
+    let pending = null;
+    let busy = false;
+    const append = (text, role = 'assistant') => {
+      const p = document.createElement('p');
+      p.dataset.role = role;
+      p.textContent = text;
+      log.appendChild(p);
+      while (log.children.length > 12) log.firstChild.remove();
+      log.scrollTop = log.scrollHeight;
+    };
+    const sync = () => {
+      sendButton.disabled = busy || !model.value || Boolean(pending);
+      $('bw-local-agent-refresh').disabled = busy;
+      model.disabled = busy || Boolean(pending);
+      $('bw-local-agent-apply').disabled = busy || !pending;
+      $('bw-local-agent-cancel').disabled = busy || !pending;
+      review.hidden = !pending;
+    };
+    const discard = () => {
+      if (pending) {
+        pending.service.cancelPreview(pending.preview.previewId);
+        if (v6VisiblePreview?.previewId === pending.preview.previewId) cancelV6PreviewRecord();
+      }
+      pending = null;
+      sync();
+    };
+    async function refresh(first = false) {
+      try {
+        const result = await fetch('/api/v1/local-agent', { headers, cache: 'no-store' });
+        if (result.status === 404 && first) return;
+        panel.hidden = false;
+        const data = await result.json();
+        if (!result.ok) throw new Error(data.message || 'Local model unavailable.');
+        const selected = model.value;
+        model.replaceChildren();
+        for (const name of data.models || []) {
+          const option = document.createElement('option');
+          option.value = name;
+          option.textContent = name;
+          model.appendChild(option);
+        }
+        model.value = Array.from(model.options).some(o => o.value === selected)
+          ? selected : Array.from(model.options).find(o => o.value === 'qwen2.5:7b-instruct')?.value || model.options[0]?.value || '';
+        if (!model.value) append('No local models installed. Install one in Ollama, then refresh.');
+      } catch (error) {
+        model.replaceChildren();
+        append(String(error.message || error));
+      }
+      sync();
+    }
+    $('bw-local-agent-refresh').addEventListener('click', () => refresh());
+    const dimension = value => {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0.001 || value > 10000) throw new Error('Invalid proposed dimension.');
+      return value;
+    };
+    function buildOperation(proposal) {
+      if (proposal.action === 'parameter') {
+        if (typeof proposal.name !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(proposal.name)) throw new Error('Invalid parameter name.');
+        const value = dimension(proposal.value);
+        const matches = (doc.parameters || []).filter(p => p.name === proposal.name);
+        if (matches.length > 1) throw new Error('Parameter name is ambiguous.');
+        return {
+          operation: matches.length ? { kind: 'parameter.update', input: { parameterId: matches[0].id, value } }
+            : { kind: 'parameter.create', input: { name: proposal.name, value } },
+          label: (matches.length ? 'Set ' : 'Create ') + proposal.name + ' = ' + value + ' mm',
+        };
+      }
+      if (documentHasContent()) throw new Error('Start an empty part for a new solid in this prototype. Existing geometry can be edited using named parameters.');
+      const h = dimension(proposal.height);
+      if (proposal.action === 'box') {
+        const w = dimension(proposal.width), d = dimension(proposal.depth);
+        return { label: 'Box ' + w + ' × ' + d + ' × ' + h + ' mm',
+          operation: { kind: 'feature.extrude', input: { name: 'Box', sketch: { shapes: [{ kind: 'rect', x: 0, y: 0, w, h: d }] }, h } } };
+      }
+      if (proposal.action === 'cylinder') {
+        const diameter = dimension(proposal.diameter);
+        return { label: 'Cylinder Ø' + diameter + ' × ' + h + ' mm',
+          operation: { kind: 'feature.extrude', input: { name: 'Cylinder', sketch: { shapes: [{ kind: 'circle', x: 0, y: 0, r: diameter / 2 }] }, h } } };
+      }
+      throw new Error('This prototype cannot execute the requested operation.');
+    }
+    const idle = () => mode.kind === 'idle' && !activeAgentConnection && !$('bw-v5-command')?.open;
+    $('bw-local-agent-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const prompt = input.value.trim();
+      if (!prompt || busy || pending || !model.value) return;
+      if (!idle() || v6VisiblePreview) { append('Finish the active command or agent session first.'); return; }
+      append(prompt, 'user');
+      input.value = '';
+      busy = true;
+      sync();
+      const base = { projectId, revision: commandRevision, hash: currentDocumentHash() };
+      let service = null, preview = null;
+      try {
+        const result = await fetch('/api/v1/local-agent', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: model.value, prompt, parameters: (doc.parameters || []).slice(0, 100).map(p => ({ name: p.name, value: p.value })) }) });
+        const proposal = await result.json();
+        if (!result.ok) throw new Error(proposal.message || 'Local model request failed.');
+        append((proposal.action === 'answer' ? '' : 'Proposed (not applied): ') + String(proposal.message || ''));
+        if (proposal.action === 'answer') return;
+        function unchanged() { return idle() && projectId === base.projectId && commandRevision === base.revision && currentDocumentHash() === base.hash && !v6VisiblePreview; }
+        if (!unchanged()) throw new Error('Document changed while the model was responding. Ask again.');
+        const { operation, label } = buildOperation(proposal);
+        const transaction = { transactionId: 'local-agent-' + newId(), label, expectedRevision: base.revision,
+          atomic: true, operations: [operation], metadata: { actor: 'agent', clientLabel: 'Local sidebar' } };
+        const permissions = { granted: ['project.edit'], projectIds: [base.projectId], operationKinds: [operation.kind] };
+        service = await ensureLiveAgentService();
+        preview = await service.preview(transaction, permissions);
+        if (!unchanged()) throw new Error('Document changed during validation. Ask again.');
+        const candidate = service.previewSnapshot(preview.previewId, preview.baseRevision);
+        const candidateHash = v5RuntimeTools.studioV5CanonicalHash(candidate.project);
+        const rendered = await isolatedKernelCall('rebuild', documentRevision, { document: candidate.project });
+        if (!unchanged() || rendered.errors?.length || rendered.effectiveDocumentHash !== candidateHash) throw new Error('Exact detached preview could not be rendered for the current document.');
+        v6VisiblePreview = { ...deepCopy(preview), visible: true, projectionProfile: VISIBLE_PROJECTION_PROFILE, transaction: deepCopy(transaction), transactionHash: 'fnv1a32:' + v6StableHash(transaction), highlightedEntities: [] };
+        setV8PassivePreviewGeometry(rendered.bodies || [], { evidenceDocumentHash: rendered.effectiveDocumentHash });
+        hideWelcome();
+        requestSceneRender();
+        pending = { base, service, preview, permissions, label };
+        $('bw-local-agent-evidence').textContent = label + ' · exact kernel validated · revision ' + base.revision + '. Project has not changed.';
+      } catch (error) {
+        if (preview && !pending) {
+          service?.cancelPreview(preview.previewId);
+          if (v6VisiblePreview?.previewId === preview.previewId) cancelV6PreviewRecord();
+        }
+        append(String(error.message || error));
+      } finally { busy = false; sync(); }
+    });
+    $('bw-local-agent-cancel').addEventListener('click', () => {
+      discard();
+      append('Proposal discarded. No project changes.');
+    });
+    $('bw-local-agent-apply').addEventListener('click', async () => {
+      if (!pending || busy) return;
+      const record = pending;
+      if (!idle() || projectId !== record.base.projectId || commandRevision !== record.base.revision ||
+          currentDocumentHash() !== record.base.hash || v6VisiblePreview?.previewId !== record.preview.previewId) {
+        discard();
+        append('Preview expired or document changed. Generate a new proposal.');
+        return;
+      }
+      busy = true;
+      sync();
+      try {
+        const receipt = await record.service.commit(record.preview.previewId, record.base.revision, record.permissions);
+        append('Applied: ' + record.label + '. Use Undo to revert.');
+      } catch (error) {
+        append('Apply result: ' + String(error.message || error) + '. Inspect the current document before retrying.');
+      } finally { discard(); busy = false; sync(); }
+    });
+    // Native edits and project changes must invalidate previously reviewed geometry.
+    setInterval(() => {
+      if (pending && !busy && (projectId !== pending.base.projectId || commandRevision !== pending.base.revision ||
+          currentDocumentHash() !== pending.base.hash || v6VisiblePreview?.previewId !== pending.preview.previewId)) {
+        discard();
+        append('Preview invalidated because the document changed.');
+      }
+    }, 500);
+    await refresh(true);
+  }
+
   // --- boot ----------------------------------------------------------------
   await load();
   restoreSavedViewStateRuntime();
@@ -25893,6 +26065,7 @@
     afterDocumentChange();
   }
   markWelcomeReady();
+  void initLocalAgentSidebar();
   if (rejectedActiveProjectLoad) {
     say(
       'Your saved project could not be opened by this build, so PartMode left it untouched. Use Open or Recover, or explicitly start another project.',

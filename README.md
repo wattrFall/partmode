@@ -236,3 +236,22 @@ components and their licenses are listed in
 
 PartMode is licensed under the
 [GNU Affero General Public License v3.0 only](LICENSE). Copyright © 2026 Sphinx.
+
+### Experimental local model sidebar (Wattr fork)
+
+Run `npm ci && npm run build`, start Ollama on loopback with an already
+installed local model, then run `PARTMODE_LOCAL_AGENT=1 npm start`.
+Open **http://127.0.0.1:4401/** (not a public deployment). The right-hand
+inspector shows a local assistant with installed-model selection, prompt log,
+and explicit Apply/Discard controls. The adapter sends the prompt and up to
+100 named parameter values only to the local Ollama HTTP endpoint. It uses
+no model credentials and refuses cloud models, missing models and redirects.
+Supported actions: create an exact box or cylinder in a new empty part, and
+create or update a named dimension. Other requests should elicit clarification.
+The model output is bounded structured data; PartMode's existing revision-safe
+CAD service validates and renders a detached candidate before a human applies
+it. It does not give the model screen, filesystem, arbitrary code, network, or
+headless authority. The relay is disabled by default, in production, on
+non-loopback builds, and whenever a public origin is configured.
+
+This is a limited experiment, not a claim that all local models are reliable.
