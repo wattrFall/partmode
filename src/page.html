@@ -633,6 +633,24 @@
         </div>
         <aside class="ws-side" id="bw-side" aria-label="Properties inspector">
           <div class="ws-panel-cap"><span>INSPECTOR</span><small>Selection properties</small></div>
+          <section class="wsp ws-local-agent" id="bw-local-agent" aria-labelledby="bw-local-agent-title" hidden>
+            <div class="wsp-head"><span><b id="bw-local-agent-title">Design assistant</b><small>Local model · no API key</small></span><span class="ws-local-tag">LOCAL</span></div>
+            <div class="wsp-body ws-local-agent-body">
+              <label>Model <select id="bw-local-agent-model" aria-label="Local Ollama model"></select></label>
+              <button type="button" id="bw-local-agent-refresh">Refresh models</button>
+              <div id="bw-local-agent-log" role="log" aria-live="polite"><p>Ask for a box, cylinder or named parameter. Review the exact preview before applying.</p></div>
+              <form id="bw-local-agent-form">
+                <label for="bw-local-agent-prompt">Message</label>
+                <textarea id="bw-local-agent-prompt" rows="3" maxlength="2000" placeholder="Create a 40 × 30 × 8 mm box"></textarea>
+                <button type="submit" id="bw-local-agent-send" disabled>Preview proposal</button>
+              </form>
+              <div id="bw-local-agent-review" hidden>
+                <strong>Review exact CAD proposal</strong>
+                <p id="bw-local-agent-evidence"></p>
+                <div><button type="button" id="bw-local-agent-apply">Apply</button><button type="button" id="bw-local-agent-cancel">Discard</button></div>
+              </div>
+            </div>
+          </section>
           <section class="wsp ws-agent-flight-recorder" id="bw-agent-flight-recorder" aria-labelledby="bw-agent-flight-recorder-title" hidden>
             <div class="wsp-head">
               <span><b id="bw-agent-flight-recorder-title">Agent flight recorder</b><small id="bw-agent-flight-recorder-status">Standby</small></span>

@@ -5358,3 +5358,20 @@ body.cadstudio-route > main {
     width: 56px;
   }
 }
+
+/* Local CAD assistant: confined to the existing inspector, with explicit review controls. */
+.ws-local-agent[hidden], #bw-local-agent-review[hidden] { display: none !important; }
+.ws-local-agent { border-bottom: 1px solid var(--v3-line-soft, #354b60); }
+.ws-local-agent-body { display: grid; gap: 8px; }
+.ws-local-agent-body label, .ws-local-agent-body form { display: grid; gap: 6px; min-width: 0; }
+.ws-local-agent-body select, .ws-local-agent-body textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 7px; background: #14202c; color: #e6eef5; border: 1px solid #40586d; border-radius: 4px; font: inherit; }
+.ws-local-agent-body button { padding: 7px 9px; border: 1px solid #40586d; border-radius: 4px; color: #e9f4ff; background: #1c3449; cursor: pointer; font: inherit; }
+.ws-local-agent-body button:disabled { opacity: .45; cursor: default; }
+#bw-local-agent-send, #bw-local-agent-apply { background: #175b96; border-color: #528fcb; font-weight: 600; }
+#bw-local-agent-log { max-height: 180px; overflow: auto; display: grid; gap: 5px; }
+#bw-local-agent-log p { margin: 0; padding: 7px; border-radius: 4px; background: #192a39; white-space: pre-wrap; overflow-wrap: anywhere; }
+#bw-local-agent-log p[data-role="user"] { background: #263c50; }
+#bw-local-agent-review { padding: 8px; border: 1px solid #619bd2; border-radius: 5px; background: #182f45; }
+#bw-local-agent-review p { margin: 6px 0; overflow-wrap: anywhere; }
+#bw-local-agent-review > div { display: flex; gap: 6px; }
+.ws-local-tag { color: #92d3b4; font-size: 9px; }

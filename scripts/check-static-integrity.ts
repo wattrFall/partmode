@@ -27,6 +27,7 @@ const EXPECTED_RUNTIME_MODULES = Object.freeze([
   'headless-sessions.js',
   'help.js',
   'mcp.js',
+  'local-agent.js',
   'relay-hub.js',
   'server.js',
   'ux-navigation-contract.js',
