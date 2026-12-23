@@ -115,6 +115,7 @@ export const HALL_CONCEPT = Object.freeze({
   columnPitch:1000, rowPitch:2200,
 });
 export const HALL_ASSUMPTIONS = 'Illustrative concept assumptions (not your specifications): 8 × 5 m floor footprint, 80 mm display-only base, eight generic 600 × 1000 × 2000 mm rack envelopes in two rows of four, with 1000 mm column pitch and 2200 mm row pitch. These dimensions are only visual placeholders, not engineering, service-clearance, load, cooling, electrical or safety specifications. If this example is acceptable, say “proceed with this layout” to prepare an editable exact CAD preview. Nothing has been created yet.';
+const HALL_TOPIC = /\b(data\s*(?:hall|cent(?:re|er))|server\s+room|rack\s+layout)\b/i;
 const NO_LAYOUT = 'No CAD geometry has been created or edited. I can propose an illustrative floor-and-rack concept with clearly identified assumptions, or use dimensions you provide. Cooling, power, service clearances and compliance are not modeled. Would you like an example layout?';
 function safeDiscussion(message: string, contextDataHall: boolean, history: {role: string,content: string}[], prompt: string) {
   // A discussion result has no authority to claim a CAD operation or supply
@@ -156,17 +157,36 @@ export async function proposeLocalCad(value: unknown, transport: typeof fetch = 
     if (!models.includes(input.model)) throw new Error('Select an installed local model. Model downloads and cloud models are not supported here.');
     if (image && !await supportsVision(input.model, transport)) throw new Error('This installed model does not report image support. Choose a vision-capable local model or remove the picture and type measurements.');
     signal?.throwIfAborted();
-    if (contextDataHall && !image) {
-      const lastAssistant=history.at(-1);
-      const accepted=/^\s*(?:proceed|go ahead|build it|create it|use this layout|yes)\b/i.test(input.prompt)&&!/\b(?:do not|don['’]?t|not yet|no thanks|hold off|not proceed)\b/i.test(input.prompt);
-      if (accepted && lastAssistant?.role==='assistant' && lastAssistant.content===HALL_ASSUMPTIONS) {
-        return {action:'hall-concept',source:'concept-confirmation',plan:{...HALL_CONCEPT},message:'Your approved illustrative assumptions are ready for exact preview. This is a conceptual floor and rack-envelope layout only, not a complete engineered data hall.'};
+    // Explicit draft state is supplied by the local conversation UI, not inferred
+    // from arbitrary model prose. Old conversations can safely recover at offer,
+    // never at confirmation unless the literal reviewed assumptions are present.
+    const priorAssistant = history.at(-1);
+    const explicitStage = input.hallStage === 'offer' || input.hallStage === 'assumptions' ? input.hallStage : null;
+    const migratedStage = input.hallStage === undefined && history.some(t=>t.role==='user' && HALL_TOPIC.test(t.content))
+      ? priorAssistant?.content === HALL_ASSUMPTIONS ? 'assumptions' : 'offer' : null;
+    const stage = explicitStage || migratedStage;
+    const hallRequest = HALL_TOPIC.test(input.prompt);
+    const otherGeometry = /\b(box|block|cylinder|parameter)\b.*\d.*\bmm\b/i.test(input.prompt);
+    if ((stage || hallRequest) && !image && !otherGeometry) {
+      const prompt=input.prompt.trim();
+      const negative=/\b(?:no|not|don't|don’t|do not|cancel|stop|hold off|wait|instead|change|different|but|except)\b/i.test(prompt);
+      const affirmative=!negative && /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|alright|sounds good|looks good|please do|go ahead|proceed|build it|create it|use (?:this|that) layout|do it|let's do it|preview(?: this layout)?|make it)\b/i.test(prompt);
+      const illustrative=/\b(?:don['’]?t know|do not know|come up with|make up|illustrative example|example layout|assume|choose for me|pick (?:the )?dimensions|propose example)\b/i.test(prompt);
+      const confirmation=affirmative && !/\d|\b(?:include|exclude|add|remove|move|larger|smaller|more|fewer|cooling|power|clearance|racks?)\b/i.test(prompt);
+      if (stage==='assumptions' && confirmation && !illustrative) {
+        return {action:'hall-concept',source:'concept-confirmation',hallStage:'assumptions',plan:{...HALL_CONCEPT},message:'Your approved illustrative assumptions are ready for exact preview. This is a conceptual floor and rack-envelope layout only, not a complete engineered data hall.'};
       }
-      if (/\b(?:don['’]?t know|do not know|come up with|make up|illustrative example|example layout|assume|choose for me)\b/i.test(input.prompt)) {
-        return {action:'answer',source:'concept-assumptions',message:HALL_ASSUMPTIONS};
+      if (illustrative || (stage==='offer' && confirmation)) {
+        return {action:'answer',source:'concept-assumptions',hallStage:'assumptions',message:HALL_ASSUMPTIONS};
       }
-      if (accepted && !/\b(?:box|block|cylinder|parameter)\b.*\d.*\bmm\b/i.test(input.prompt)) {
-        return {action:'answer',source:'concept-clarification',message:NO_LAYOUT};
+      if (stage==='assumptions') {
+        // A greeting or question does not reset the reviewed concept. Explicit
+        // edits aren't implemented for this fixture, so do not silently ignore them.
+        const greeting=/^(?:hi|hello|hey|are you there|anyone there)[?!.\s]*$/i.test(prompt);
+        return {action:'answer',source:'concept-clarification',hallStage:greeting?'assumptions':'offer',message:greeting?'I’m here. The illustrative layout is ready for review above. Choose Preview this layout to see the exact geometry; nothing has been applied.':'The illustration uses a fixed example layout, and I cannot change its dimensions in this workflow yet. No CAD has changed. We can review the original example again, or create a separately dimensioned primitive.'};
+      }
+      if (stage==='offer' && /^(?:hi|hello|hey|are you there|anyone there)[?!.\s]*$/i.test(prompt)) {
+        return {action:'answer',source:'concept-clarification',hallStage:'offer',message:'I’m here. Choose Propose example and I’ll show clearly labeled assumptions before building any CAD. You can also provide your own dimensions for a separate primitive.'};
       }
     }
     // A clearly specified primitive does not require the model to reparse
@@ -204,6 +224,6 @@ export async function proposeLocalCad(value: unknown, transport: typeof fetch = 
       if (typeof proposal.name !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(proposal.name)) throw new Error('Invalid parameter name.');
       return confirmedValues(['value']) ? { action, message, name: proposal.name, value: number('value') } : clarify;
     }
-    return { action: 'answer', message:safeDiscussion(message,contextDataHall,history,input.prompt) };
+    return hallRequest && !otherGeometry && !stage && !/\d/.test(input.prompt) ? {action:'answer',hallStage:'offer',message:'Discussion only — no CAD geometry has changed. I can prepare an illustrative floor-and-rack layout for your review. Choose Propose example to see the assumptions first. Cooling, power, service clearances and compliance are not modeled.'} : { action: 'answer', message:safeDiscussion(message,contextDataHall,history,input.prompt) };
   } finally { busy = false; }
 }

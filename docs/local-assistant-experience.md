@@ -10,3 +10,7 @@ Acceptance checklist:
 - Capture actual browser evidence for a broad data hall discussion, a follow-up, narrow exact geometry, a failed connection, retry, stop, reload and mobile layout.
 
 Local preview may need a user-session service on macOS, because a process started from an ephemeral terminal can exit when the session disconnects. Use a dedicated launchd label and isolated state dir, loopback only, with `PARTMODE_LOCAL_AGENT=1`. Avoid committing machine-specific paths or private drawings; remove that service with `launchctl bootout gui/$(id -u)/com.wattr.partmode.vision-local` if you created it.
+
+### Hall draft decision state
+
+The bounded illustrative hall follows an explicit local conversation stage, independent of model phrasing: offer → review named assumptions → exact detached preview → explicit Apply. The two draft-stage buttons are Propose example and Preview this layout. Natural affirmative replies advance the current stage; a greeting keeps the stage, and a requested change to the fixed fixture cannot silently confirm it. Draft stage persists with the transcript; legacy transcripts recover conservatively at offer, and New chat clears the stage. A reload never automatically applies a preview. The actual browser regression covers "Build me a data hall" → "yes go ahead" → reload → "hello??" → "yes go ahead", then verifies nine exact solid bodies only after Apply and atomic Undo, plus a paraphrased server-room request and button-driven preview/discard.

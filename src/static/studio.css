@@ -5609,3 +5609,8 @@ body.cadstudio-route > main {
 .cadstudio-app[data-wattr-workspace="dark"] .body-row .body-select{background:transparent;color:var(--w-text);}
 .cadstudio-app[data-wattr-workspace="dark"] .body-row button:not(:disabled):hover{background:var(--w-hover);color:var(--w-accent);}
 .cadstudio-app[data-wattr-workspace="dark"] .body-row small{color:var(--w-muted);}
+
+/* A next step belongs to the draft, not the chat model's prose. */
+.ws-local-next-action{margin:0 15px 10px;align-self:flex-start;border:1px solid var(--w-rule);background:transparent;color:var(--w-accent);border-radius:6px;font:inherit;font-size:12px;padding:8px 11px;cursor:pointer;text-align:left}
+.ws-local-next-action:hover:not(:disabled),.ws-local-next-action:focus-visible{background:var(--w-rule)}
+.ws-local-next-action[hidden]{display:none}

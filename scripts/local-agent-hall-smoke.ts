@@ -19,7 +19,7 @@ const history=[{role:'user',content:'build me a data hall'},{role:'assistant',co
 const assumption=await proposeLocalCad({model,prompt:"i don't know what they are just come up with something",parameters:[],history},fake as typeof fetch);
 assert.equal(assumption.action,'answer');assert.equal(assumption.message,HALL_ASSUMPTIONS);
 const rejected=await proposeLocalCad({model,prompt:'proceed with this layout, now go in and build it out fully',parameters:[],history},fake as typeof fetch);
-assert.equal(rejected.action,'answer');assert.match(rejected.message,/No CAD geometry/);
+assert.equal(rejected.action,'answer');assert.equal(rejected.message,HALL_ASSUMPTIONS);
 const approved=await proposeLocalCad({model,prompt:'proceed with this layout, now go in and build it out fully',parameters:[],history:[...history,{role:'user',content:"i don't know what they are just come up with something"},{role:'assistant',content:HALL_ASSUMPTIONS}]},fake as typeof fetch);
 assert.equal(approved.action,'hall-concept');assert.deepEqual((approved as any).plan,HALL_CONCEPT);
 console.log('Adapter: false model claim blocked, illustrative assumptions disclosed, no layout without immediate approval, confirmed concept bounded.');
@@ -45,11 +45,16 @@ try {
   await send('build me a data hall','Discussion only');
   console.log('First actual model reply:',await page.$eval('#bw-local-agent-log',el=>el.textContent||''));
   assert.equal(await page.evaluate(()=>(window as any).__bwStudio.canonicalHash()),before);
-  await send("i don't know what they are just come up with something",'Illustrative concept assumptions');
+  assert.equal(await page.$eval('#bw-local-agent-hall-next',el=>el.textContent),'Propose example →');
+  await send('yes go ahead','Illustrative concept assumptions');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.querySelector('#bw-local-agent-hall-next')?.textContent==='Preview this layout →' && !(document.querySelector('#bw-local-agent-hall-next') as HTMLButtonElement).disabled,{timeout:60000});
+  await send('hello??','I’m here.');
+  assert.equal(await page.$eval('#bw-local-agent-hall-next',el=>el.textContent),'Preview this layout →');
   assert.equal(await page.evaluate(()=>(window as any).__bwStudio.canonicalHash()),before);
   assert.equal(await page.$eval('#bw-local-agent-review',el=>(el as HTMLElement).hidden),true);
   if(process.env.PARTMODE_HALL_ASSUMPTIONS_SCREENSHOT)await page.screenshot({path:process.env.PARTMODE_HALL_ASSUMPTIONS_SCREENSHOT as `${string}.png`});
-  await page.type('#bw-local-agent-prompt','proceed with this layout, now go in and build it out fully');await page.click('#bw-local-agent-send');
+  await page.type('#bw-local-agent-prompt','yes go ahead');await page.click('#bw-local-agent-send');
   await page.waitForSelector('#bw-local-agent-review:not([hidden])',{visible:true,timeout:120000}).catch(async e=>{console.log('Preview failure:',await page.$eval('#bw-local-agent-log',el=>el.textContent||''));throw e;});
   assert.equal(await page.evaluate(()=>(window as any).__bwStudio.canonicalHash()),before);
   assert.equal(await page.evaluate(()=>(window as any).__bwStudio.passiveAgentPreview()?.renderedBodies),9);
@@ -70,5 +75,14 @@ try {
   await page.click('#bw-undo');
   await page.waitForFunction(()=>(window as any).__bwStudio.bodyResults().length===0,{timeout:120000});
   assert.equal(await page.evaluate(()=>(window as any).__bwStudio.canonicalHash()),before);
-  console.log('Actual browser: Qwen discussion followed by explicit assumption confirmation, exact nine-body preview without mutation, Apply, validated dimensions/volumes, and atomic Undo passed.');
+  console.log('Actual browser: Qwen-backed offer, yes, reload, hello, yes, exact nine-body preview without mutation, Apply and atomic Undo passed.');
+  await page.click('#bw-local-agent-new');
+  await send('Can you design a server room?','Discussion only');
+  await page.click('#bw-local-agent-hall-next');
+  await page.waitForFunction(()=>document.querySelector('#bw-local-agent-hall-next')?.textContent==='Preview this layout →' && !(document.querySelector('#bw-local-agent-hall-next') as HTMLButtonElement).hidden,{timeout:60000});
+  await send('looks good','Proposed (not applied)');
+  assert.equal(await page.evaluate(()=>(window as any).__bwStudio.canonicalHash()),before);
+  await page.click('#bw-local-agent-cancel');
+  assert.equal(await page.evaluate(()=>(window as any).__bwStudio.canonicalHash()),before);
+  console.log('Paraphrase and clickable action, preview/discard without mutation passed.');
 }finally{await browser?.close();await server.close();rmSync(temp,{recursive:true,force:true});}

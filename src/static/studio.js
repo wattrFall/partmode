@@ -25870,17 +25870,20 @@
     let pending = null;
     let attachment = null, attaching = false, startedAt = 0, elapsed = 0;
     let online = false, controller = null, lastFailedPrompt = '', retrying = false, activity = null, historyProject = projectId, history = [];
-    let applying = false;
+    let applying = false, hallStage = 'none';
     const side = panel.parentElement;
     side.dataset.companion = 'assistant';
     const retryButton = $('bw-local-agent-retry');
     const storageKey = () => 'partmode-local-conversation-' + historyProject;
-    const saveHistory = () => { try { localStorage.setItem(storageKey(), JSON.stringify(history.slice(-30))); } catch {} };
+    const saveHistory = () => { try { localStorage.setItem(storageKey(), JSON.stringify({turns:history.slice(-30),hallStage})); } catch {} };
     function restoreHistory() {
-      history = [];
+      history = [];hallStage='none';
       try {
         const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]');
-        history = Array.isArray(saved) ? saved.filter(t => (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string').slice(-30).map(t=>({role:t.role,content:t.content.slice(0,1200)})) : [];
+        const turns=Array.isArray(saved)?saved:saved.turns;
+        history = Array.isArray(turns) ? turns.filter(t => (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string').slice(-30).map(t=>({role:t.role,content:t.content.slice(0,1200)})) : [];
+        hallStage=['offer','assumptions'].includes(saved.hallStage)?saved.hallStage:'none';
+        if(Array.isArray(saved)&&history.some(t=>t.role==='user'&&/\b(data\s*(?:hall|cent(?:re|er))|server\s+room|rack\s+layout)\b/i.test(t.content)))hallStage='offer';
       } catch {}
       log.replaceChildren();
       if (!history.length) {
@@ -26007,7 +26010,14 @@
       while (log.children.length > 45) log.firstChild.remove();
       log.scrollTop = log.scrollHeight;
     };
+    const nextAction = document.createElement('button');
+    nextAction.type='button'; nextAction.id='bw-local-agent-hall-next'; nextAction.className='ws-local-next-action'; nextAction.hidden=true;
+    review.before(nextAction);
+    nextAction.addEventListener('click',()=>{if(busy||pending||!online)return;input.value=hallStage==='assumptions'?'Preview this layout':'Propose example';$('bw-local-agent-form').requestSubmit();});
     const sync = () => {
+      nextAction.hidden=hallStage==='none'||busy||Boolean(pending);
+      nextAction.disabled=!online||Boolean(attachment)||attaching;
+      nextAction.textContent=hallStage==='assumptions'?'Preview this layout →':'Propose example →';
       const unsupported = attachment && !visionModels.has(model.value);
       sendButton.disabled = applying || (busy ? !controller || controller.signal.aborted : attaching || !online || !model.value || Boolean(pending) || (!input.value.trim() && !attachment) || Boolean(unsupported));
       sendButton.dataset.working=String(busy && !applying);
@@ -26073,7 +26083,7 @@
     $('bw-local-agent-refresh').addEventListener('click', () => refresh());
     $('bw-local-agent-new').addEventListener('click',()=>{
       if(busy||pending)return;
-      history=[];lastFailedPrompt='';saveHistory();removeAttachment();restoreHistory();sync();
+      history=[];hallStage='none';lastFailedPrompt='';saveHistory();removeAttachment();restoreHistory();sync();
     });
     retryButton.addEventListener('click',async()=>{
       if (!lastFailedPrompt || busy) return;
@@ -26151,11 +26161,12 @@
       let service = null, preview = null;
       try {
         const result = await fetch('/api/v1/local-agent', { method: 'POST', signal:controller.signal, headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: model.value, prompt, history:priorHistory, ...(attachment ? { image: attachment.data } : {}), parameters: (doc.parameters || []).slice(0, 100).map(p => ({ name: p.name, value: p.value })) }) });
+          body: JSON.stringify({ model: model.value, prompt, history:priorHistory, hallStage, ...(attachment ? { image: attachment.data } : {}), parameters: (doc.parameters || []).slice(0, 100).map(p => ({ name: p.name, value: p.value })) }) });
         const proposal = await result.json();
         controller.signal.throwIfAborted();
         if (!result.ok) throw new Error(proposal.message || 'Local model request failed.');
         requested.dataset.state='done';
+        hallStage=['offer','assumptions'].includes(proposal.hallStage)?proposal.hallStage:'none';saveHistory();
         step(proposal.source==='confirmed-dimensions'?'Confirmed dimensions accepted':proposal.source==='concept-assumptions'?'Illustrative assumptions prepared':proposal.source==='concept-confirmation'?'Concept assumptions accepted':proposal.source==='concept-clarification'?'No confirmed layout':'Local model responded');
         if (proposal.action === 'answer') {
           endActivity();append(String(proposal.message || ''));hideWelcome();return;
@@ -26202,7 +26213,7 @@
           const direction=new THREE.Vector3(1,.8,1.15).normalize();
           orbit.target.copy(center);camera.position.copy(center).add(direction.multiplyScalar(distance));camera.near=Math.max(.1,radius/300);camera.far=Math.max(8000,distance+radius*4);camera.updateProjectionMatrix();orbit.update();requestSceneRender();
         }
-        pending = { base, service, preview, permissions, label, cameraBefore };
+        pending = { base, service, preview, permissions, label, cameraBefore, hall:built.hall };
         exact.dataset.state='done';step('Preview ready; awaiting your approval');
         endActivity();append('Proposed (not applied): '+label+'. The exact preview is visible; Apply is required to change the document.');
         $('bw-local-agent-evidence').textContent = label + ' · exact kernel validated · revision ' + base.revision + '. Project has not changed.';
@@ -26252,7 +26263,7 @@
       sync();
       try {
         const receipt = await record.service.commit(record.preview.previewId, record.base.revision, record.permissions);
-        record.keepCamera=true;
+        record.keepCamera=true;if(record.hall){hallStage='none';saveHistory();}
         append('Applied: ' + record.label + '. Use Undo to revert.');
       } catch (error) {
         append('Apply result: ' + String(error.message || error) + '. Inspect the current document before retrying.');
