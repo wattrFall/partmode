@@ -255,3 +255,7 @@ headless authority. The relay is disabled by default, in production, on
 non-loopback builds, and whenever a public origin is configured.
 
 This is a limited experiment, not a claim that all local models are reliable.
+
+### Picture attachments (local vision experiment)
+
+Attach one JPEG/PNG/WebP file (up to 12 MB) using the paperclip or drag-and-drop; the browser scales it to at most 1600 pixels, re-encodes to JPEG, and strips metadata. Nothing is uploaded or persisted outside the loopback application. The server accepts bounded JPEG bytes, checks the installed model's Ollama-reported vision capability and rejects text-only models. The image review step cannot create geometry or infer dimensions: it describes visible cues and asks for clarification. To create a bounded editable primitive, retain the picture and explicitly type `confirm box 40 x 30 x 8 mm` or `confirm cylinder 30 x 8 mm`, then review and Apply. The confirmation is parsed directly and never depends on guessed image measurements. This is not full sketch vectorization, CAD reconstruction, OCR, assembly understanding or shared/mobile deployment. Camera selection is provided on small screens; access remains local to this computer.

@@ -25866,22 +25866,109 @@
     const input = $('bw-local-agent-prompt');
     const headers = { 'x-partmode-local-agent': '1' };
     let pending = null;
+    let attachment = null, attaching = false, startedAt = 0, elapsed = 0;
+    // Default follows the surrounding CAD palette; optional session-only override.
+    const themeButton = $('bw-local-agent-theme');
+    const surrounding = getComputedStyle(panel.parentElement).backgroundColor.match(/\d+(?:\.\d+)?/g)?.slice(0,3).map(Number);
+    panel.dataset.chatTheme = surrounding && (surrounding[0]*.299 + surrounding[1]*.587 + surrounding[2]*.114)>145 ? 'light':'dark';
+    themeButton.addEventListener('click', () => {
+      panel.dataset.chatTheme = panel.dataset.chatTheme === 'dark' ? 'light' : 'dark';
+      themeButton.setAttribute('aria-label', 'Switch assistant to ' + (panel.dataset.chatTheme === 'dark' ? 'light' : 'dark') + ' theme');
+    });
+    const thumbnail = $('bw-local-agent-thumbnail');
+    const fileInput = $('bw-local-agent-file');
+    const visionModels = new Set();
+    const mobile = $('bw-local-agent-mobile');
+    function openMobile(open) {
+      panel.dataset.mobileOpen = String(open);
+      mobile.setAttribute('aria-expanded', String(open));
+    }
+    mobile.addEventListener('click', () => openMobile(panel.dataset.mobileOpen !== 'true'));
+    $('bw-local-agent-close').addEventListener('click', () => openMobile(false));
+    function removeAttachment() {
+      attachment = null;
+      fileInput.value = '';
+      $('bw-local-agent-camera').value = '';
+      $('bw-local-agent-attachment').hidden = true;
+      thumbnail.getContext('2d').clearRect(0, 0, thumbnail.width, thumbnail.height);
+      sync();
+    }
+    async function attachFile(file) {
+      if (!file || busy || pending || attaching) return;
+      if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 12_000_000) {
+        append('Choose one JPEG, PNG or WebP picture under 12 MB.', 'error'); return;
+      }
+      attaching = true; sync();
+      try {
+        const bitmap = await createImageBitmap(file);
+        try {
+          if (bitmap.width * bitmap.height > 40_000_000) throw new Error('Choose an image below 40 megapixels.');
+          const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = 'white'; ctx.fillRect(0,0,canvas.width,canvas.height);
+          ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+          const jpeg = canvas.toDataURL('image/jpeg', .85).split(',')[1];
+          if (!jpeg || jpeg.length > 2_650_000) throw new Error('Picture is too large after compression. Try a smaller file.');
+          attachment = { name: file.name.slice(0,150), data: jpeg };
+          const t = thumbnail.getContext('2d');
+          t.clearRect(0,0,thumbnail.width,thumbnail.height);
+          const ratio = Math.min(thumbnail.width / canvas.width, thumbnail.height / canvas.height);
+          const tw = canvas.width * ratio, th = canvas.height * ratio;
+          t.drawImage(canvas,(thumbnail.width-tw)/2,(thumbnail.height-th)/2,tw,th);
+          $('bw-local-agent-filename').textContent = attachment.name;
+          $('bw-local-agent-attachment').hidden = false;
+        } finally { bitmap.close(); }
+      } catch (error) { append(String(error.message || error), 'error'); }
+      finally { attaching = false; sync(); }
+    }
+    $('bw-local-agent-attach').addEventListener('click', () => fileInput.click());
+    $('bw-local-agent-capture').addEventListener('click', () => $('bw-local-agent-camera').click());
+    for (const picker of [fileInput, $('bw-local-agent-camera')]) picker.addEventListener('change', () => attachFile(picker.files?.[0]));
+    $('bw-local-agent-remove').addEventListener('click', removeAttachment);
+    panel.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) { event.preventDefault(); panel.dataset.drag = 'true'; } });
+    panel.addEventListener('dragleave', () => { delete panel.dataset.drag; });
+    panel.addEventListener('drop', event => {
+      if (!event.dataTransfer?.files.length) return;
+      event.preventDefault(); delete panel.dataset.drag;
+      if (event.dataTransfer.files.length !== 1) { append('Attach one picture at a time.','error'); return; }
+      attachFile(event.dataTransfer.files[0]);
+    });
+    model.addEventListener('change', () => sync());
+    input.addEventListener('input', () => sync());
+    input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!sendButton.disabled) $('bw-local-agent-form').requestSubmit(); } });
+
     let busy = false;
     const append = (text, role = 'assistant') => {
       const p = document.createElement('p');
       p.dataset.role = role;
       p.textContent = text;
+      if (role === 'user' && attachment && !/^confirm (box|cylinder) /i.test(text)) {
+        const img = document.createElement('canvas'); img.width = thumbnail.width; img.height = thumbnail.height;
+        img.setAttribute('aria-label','Picture attached to message'); img.getContext('2d').drawImage(thumbnail,0,0);
+        img.style.cssText = 'display:block;width:100px;height:70px;margin-top:6px;border-radius:4px';
+        p.appendChild(img);
+      }
       log.appendChild(p);
       while (log.children.length > 12) log.firstChild.remove();
       log.scrollTop = log.scrollHeight;
     };
     const sync = () => {
-      sendButton.disabled = busy || !model.value || Boolean(pending);
+      const unsupported = attachment && !visionModels.has(model.value);
+      sendButton.disabled = busy || attaching || !model.value || Boolean(pending) || (!input.value.trim() && !attachment) || Boolean(unsupported);
+      $('bw-local-agent-attach').disabled = busy || attaching || Boolean(pending);
+      $('bw-local-agent-capture').disabled = busy || attaching || Boolean(pending);
+      $('bw-local-agent-remove').disabled = busy || attaching || Boolean(pending);
+      $('bw-local-agent-status').title = unsupported ? 'This model cannot read pictures. Choose a vision model, or remove the picture and type dimensions.' : 'Images and prompts are processed only by the local Ollama runner.';
+      $('bw-local-agent-status').textContent = busy ? 'Thinking locally…' : attaching ? 'Preparing picture…' : unsupported ? 'Select a vision model' : attachment ? 'Picture stays on this Mac' : elapsed ? 'Worked for ' + elapsed + 's · local' : 'Local · no API credits';
       $('bw-local-agent-refresh').disabled = busy;
       model.disabled = busy || Boolean(pending);
       $('bw-local-agent-apply').disabled = busy || !pending;
       $('bw-local-agent-cancel').disabled = busy || !pending;
       review.hidden = !pending;
+      if (pending) requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
     };
     const discard = () => {
       if (pending) {
@@ -25895,15 +25982,17 @@
       try {
         const result = await fetch('/api/v1/local-agent', { headers, cache: 'no-store' });
         if (result.status === 404 && first) return;
-        panel.hidden = false;
+        panel.hidden = false; mobile.hidden = false;
         const data = await result.json();
         if (!result.ok) throw new Error(data.message || 'Local model unavailable.');
         const selected = model.value;
         model.replaceChildren();
+        visionModels.clear();
+        for (const name of data.visionModels || []) visionModels.add(name);
         for (const name of data.models || []) {
           const option = document.createElement('option');
           option.value = name;
-          option.textContent = name;
+          option.textContent = name + (visionModels.has(name) ? ' · vision' : ' · text');
           model.appendChild(option);
         }
         model.value = Array.from(model.options).some(o => o.value === selected)
@@ -25911,7 +26000,7 @@
         if (!model.value) append('No local models installed. Install one in Ollama, then refresh.');
       } catch (error) {
         model.replaceChildren();
-        append(String(error.message || error));
+        append(String(error.message || error), 'error');
       }
       sync();
     }
@@ -25949,22 +26038,24 @@
     const idle = () => mode.kind === 'idle' && !activeAgentConnection && !$('bw-v5-command')?.open;
     $('bw-local-agent-form').addEventListener('submit', async event => {
       event.preventDefault();
-      const prompt = input.value.trim();
-      if (!prompt || busy || pending || !model.value) return;
+      const prompt = input.value.trim() || (attachment ? 'Review this sketch and identify the dimensions I need to confirm.' : '');
+      if (!prompt || busy || attaching || pending || !model.value) return;
+      if (attachment && !visionModels.has(model.value)) { append('This model cannot read pictures. Select an installed vision model or remove the picture and type the dimensions.', 'error'); return; }
       if (!idle() || v6VisiblePreview) { append('Finish the active command or agent session first.'); return; }
       append(prompt, 'user');
       input.value = '';
-      busy = true;
+      busy = true; startedAt = performance.now();
       sync();
       const base = { projectId, revision: commandRevision, hash: currentDocumentHash() };
       let service = null, preview = null;
       try {
         const result = await fetch('/api/v1/local-agent', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: model.value, prompt, parameters: (doc.parameters || []).slice(0, 100).map(p => ({ name: p.name, value: p.value })) }) });
+          body: JSON.stringify({ model: model.value, prompt, ...(attachment ? { image: attachment.data } : {}), parameters: (doc.parameters || []).slice(0, 100).map(p => ({ name: p.name, value: p.value })) }) });
         const proposal = await result.json();
         if (!result.ok) throw new Error(proposal.message || 'Local model request failed.');
         append((proposal.action === 'answer' ? '' : 'Proposed (not applied): ') + String(proposal.message || ''));
         if (proposal.action === 'answer') return;
+        if (attachment) removeAttachment();
         function unchanged() { return idle() && projectId === base.projectId && commandRevision === base.revision && currentDocumentHash() === base.hash && !v6VisiblePreview; }
         if (!unchanged()) throw new Error('Document changed while the model was responding. Ask again.');
         const { operation, label } = buildOperation(proposal);
@@ -25989,8 +26080,8 @@
           service?.cancelPreview(preview.previewId);
           if (v6VisiblePreview?.previewId === preview.previewId) cancelV6PreviewRecord();
         }
-        append(String(error.message || error));
-      } finally { busy = false; sync(); }
+        append(String(error.message || error), 'error');
+      } finally { busy = false; elapsed = Math.max(1, Math.round((performance.now() - startedAt) / 1000)); sync(); }
     });
     $('bw-local-agent-cancel').addEventListener('click', () => {
       discard();

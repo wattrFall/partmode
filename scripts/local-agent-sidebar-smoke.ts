@@ -44,7 +44,7 @@ try {
   await page.goto(server.url, {waitUntil:'domcontentloaded'});
   await page.waitForFunction(() => (window as any).__bwStudio?.mode().kind === 'idle' && (window as any).__bwStudio?.appliedRevision() === (window as any).__bwStudio?.documentRevision());
   if (await page.$('#pm-cookie-essential')) { await page.click('#pm-cookie-essential'); }
-  await page.waitForSelector('#bw-local-agent-send:not([disabled])', {visible:true, timeout:60000});
+  await page.waitForFunction(() => Boolean((document.querySelector('#bw-local-agent-model') as HTMLSelectElement)?.value), {timeout:60000});
   await page.waitForFunction(() => (window as any).__bwStudio?.mode().kind === 'idle');
   if (process.env.PARTMODE_SMOKE_REAL === '1') await page.select('#bw-local-agent-model','qwen2.5:7b-instruct');
   const before = await page.evaluate(() => (window as any).__bwStudio.canonicalHash());
