@@ -23,6 +23,18 @@ Phases are evidence gates, not calendar promises. Avoid parallel product expansi
 - Test fresh Mac Apple Silicon and supported Intel variants as applicable; test current supported Windows x64 and other architectures only when verified. Mac distribution needs Developer ID signing, hardened runtime, notarization and stapling, with actual Gatekeeper launch test on a fresh device. Windows packages should be digitally signed and timestamped, verified before release; test install/update/uninstall without assuming SmartScreen behavior.
 - Store project files in an explicit user-chosen workspace; atomic saves, backups and recovery. A user can inspect/remove local chat history and media; don't silently sync them. Distinguish source pictures, editable CAD, rendered derivatives and audit history.
 
+### First-run acceptance (release blocker)
+
+A first-time user must be able to install, understand and produce a valid editable result without account creation or a terminal:
+
+1. Verify package integrity/signature and launch from a clean supported Mac or Windows machine with standard OS security controls enabled. Show precise disk, memory, local runner and model requirements before any download. Test cancel, interrupted download, resume and insufficient space.
+2. Start with the unified dark editor, consistent font and accessible focus, readable setup states and a sample or empty project choice. Prompt the user to choose a compatible model; no external account, API key, remote traffic or hidden paid fallback. If a local model is unavailable, show a concrete recovery action.
+3. Demonstrate an actual synthetic sketch or explicit primitive, ask for omitted dimensions, render a validated candidate and require Apply. Save, close, reopen, export and verify the same editable geometry in the supported reader. Deliberately exercise Stop, retry, offline mode and stale revisions.
+4. Measure first-run steps and completion time on clean machines (not a developer checkout); verify no clipping at representative desktop and intermediate widths and accessible keyboard navigation. Record screenshot and test evidence. Sign-off requires an independent reviewer who has never installed the app before.
+5. Confirm update rollback and uninstall behavior, including preserving projects by default and stopping local service/model processes when appropriate. Document where local files are kept and how users remove their data.
+
+This is a release gate, not a claim that the current local browser prototype ships an installer.
+
 ## 2. GitHub Releases and website
 
 Create versioned draft releases; attach signed installers, documented SHA-256 checksums, source link for exact version, license notices, release notes, known limitations and uninstall instructions. Inspect signatures and downloads before publishing. The website (proposed usewattr.com download page) links to authentic versioned assets and source code and offers a real sample workflow with no sign-up requirement. Do not claim support or compliance beyond tested platforms.
