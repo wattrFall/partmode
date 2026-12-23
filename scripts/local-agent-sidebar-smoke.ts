@@ -14,10 +14,10 @@ const mock = async (url: string | URL | Request, _init?: RequestInit) => {
   return Response.json({ message: { content: JSON.stringify(proposal) } });
 };
 assert.deepEqual(await installedLocalModels(mock as typeof fetch), [model]);
-assert.deepEqual(await proposeLocalCad({model, prompt: 'block', parameters: []}, mock as typeof fetch), proposal);
-await assert.rejects(proposeLocalCad({ model: 'https://example.org', prompt: 'block', parameters: [] }, mock as typeof fetch));
-await assert.rejects(proposeLocalCad({ model: 'missing', prompt: 'block', parameters: [] }, mock as typeof fetch));
-await assert.rejects(proposeLocalCad({ model, prompt: 'block', parameters: [] }, (async (url: string) =>
+assert.deepEqual(await proposeLocalCad({model, prompt: 'Create a box with width 40 mm, depth 30 mm and height 8 mm', parameters: []}, mock as typeof fetch), proposal);
+await assert.rejects(proposeLocalCad({ model: 'https://example.org', prompt: 'Create a box with width 40 mm, depth 30 mm and height 8 mm', parameters: [] }, mock as typeof fetch));
+await assert.rejects(proposeLocalCad({ model: 'missing', prompt: 'Create a box with width 40 mm, depth 30 mm and height 8 mm', parameters: [] }, mock as typeof fetch));
+await assert.rejects(proposeLocalCad({ model, prompt: 'Create a box with width 40 mm, depth 30 mm and height 8 mm', parameters: [] }, (async (url: string) =>
   String(url).endsWith('/tags') ? mock(url) : Response.json({message:{content:'{"action":"box","message":"bad","width":-1,"depth":30,"height":8}'}})) as typeof fetch));
 console.log('Adapter: local allowlist, fixed endpoint, malformed dimensions rejected.');
 
@@ -44,7 +44,7 @@ try {
   await page.goto(server.url, {waitUntil:'domcontentloaded'});
   await page.waitForFunction(() => (window as any).__bwStudio?.mode().kind === 'idle' && (window as any).__bwStudio?.appliedRevision() === (window as any).__bwStudio?.documentRevision());
   if (await page.$('#pm-cookie-essential')) { await page.click('#pm-cookie-essential'); }
-  await page.waitForSelector('#bw-local-agent-send:not([disabled])', {visible:true, timeout:60000});
+  await page.waitForFunction(() => Boolean((document.querySelector('#bw-local-agent-model') as HTMLSelectElement)?.value), {timeout:60000});
   await page.waitForFunction(() => (window as any).__bwStudio?.mode().kind === 'idle');
   if (process.env.PARTMODE_SMOKE_REAL === '1') await page.select('#bw-local-agent-model','qwen2.5:7b-instruct');
   const before = await page.evaluate(() => (window as any).__bwStudio.canonicalHash());

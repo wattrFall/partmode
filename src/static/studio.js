@@ -28,6 +28,8 @@
     if (!sticky) say.t = setTimeout(() => (el.hidden = true), 6000);
   };
   const appEl = document.querySelector('.cadstudio-app');
+  const wattrWorkspace = location.hostname==='127.0.0.1' && Boolean(document.querySelector('meta[name="partmode-local-agent"][content="enabled"]'));
+  if(wattrWorkspace) appEl.dataset.wattrWorkspace='dark';
   const helpDialog = $('bw-help');
   const SEEDED = 'bw-studio-v2-seeded';
   const WELCOME = 'bw-studio-welcome-v1';
@@ -745,7 +747,7 @@
   shadowReceiver.visible = false;
   shadowReceiver.userData.sceneShadowReceiver = true;
   scene.add(shadowReceiver);
-  const grid = new THREE.GridHelper(200, 40, 0x567089, 0x2b3b4b);
+  const grid = new THREE.GridHelper(200, 40, wattrWorkspace ? 0x52615e : 0x567089, wattrWorkspace ? 0x343c3b : 0x2b3b4b);
   scene.add(grid);
   function syncConstructionGridVisibility() {
     const assemblyRoot = v5RuntimeTools.isStudioV5Project(doc) && doc.rootDocument?.kind === 'assembly';
@@ -4683,8 +4685,8 @@
       }
       geometry.setIndex(new THREE.BufferAttribute(triangles, 1));
       const material = new THREE.MeshStandardMaterial({
-        color: 0x44b9ff,
-        emissive: 0x072943,
+        color: wattrWorkspace ? 0x74c1b0 : 0x44b9ff,
+        emissive: wattrWorkspace ? 0x133831 : 0x072943,
         transparent: true,
         opacity: 0.42,
         depthWrite: false,
@@ -23750,7 +23752,7 @@
     renderer.shadowMap.enabled = activeSceneRenderState.shadowMap;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.needsUpdate = true;
-    scene.background = new THREE.Color(preset.background);
+    scene.background = new THREE.Color(wattrWorkspace && activeSceneRenderState.preset && settings?.preset === 'studio' ? '#141718' : preset.background);
     applyStudioEnvironment(preset);
     scene.environmentIntensity = activeSceneRenderState.realView ? 1.08 : 0.9;
     hemiLight.color.set(preset.skyColor);
@@ -23765,7 +23767,7 @@
     syncConstructionGridVisibility();
     const gridMaterials = Array.isArray(grid.material) ? grid.material : [grid.material];
     for (const [index, material] of gridMaterials.entries()) {
-      material.color.set(index === 0 ? preset.gridColor : preset.gridColor);
+      material.color.set(wattrWorkspace && settings?.preset === 'studio' ? '#a4aeab' : preset.gridColor);
       material.opacity = activeSceneRenderState.realView ? 0.58 : 1;
       material.transparent = material.opacity < 1;
       material.needsUpdate = true;
@@ -25866,25 +25868,182 @@
     const input = $('bw-local-agent-prompt');
     const headers = { 'x-partmode-local-agent': '1' };
     let pending = null;
+    let attachment = null, attaching = false, startedAt = 0, elapsed = 0;
+    let online = false, controller = null, lastFailedPrompt = '', retrying = false, activity = null, historyProject = projectId, history = [];
+    let applying = false, hallStage = 'none';
+    const side = panel.parentElement;
+    side.dataset.companion = 'assistant';
+    const retryButton = $('bw-local-agent-retry');
+    const storageKey = () => 'partmode-local-conversation-' + historyProject;
+    const saveHistory = () => { try { localStorage.setItem(storageKey(), JSON.stringify({turns:history.slice(-30),hallStage})); } catch {} };
+    function restoreHistory() {
+      history = [];hallStage='none';
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]');
+        const turns=Array.isArray(saved)?saved:saved.turns;
+        history = Array.isArray(turns) ? turns.filter(t => (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string').slice(-30).map(t=>({role:t.role,content:t.content.slice(0,1200)})) : [];
+        hallStage=['offer','assumptions'].includes(saved.hallStage)?saved.hallStage:'none';
+        if(Array.isArray(saved)&&history.some(t=>t.role==='user'&&/\b(data\s*(?:hall|cent(?:re|er))|server\s+room|rack\s+layout)\b/i.test(t.content)))hallStage='offer';
+      } catch {}
+      log.replaceChildren();
+      if (!history.length) {
+        const empty=document.createElement('div');empty.className='ws-local-intro';
+        const h=document.createElement('h3');h.textContent='What are we designing?';const p=document.createElement('p');p.textContent='Ask about a design or describe a change.';empty.append(h,p);log.append(empty);
+      }
+      for (const turn of history) append(turn.content, turn.role, false);
+    }
+    function step(label, state='done') {
+      if (!activity) return;
+      const line=document.createElement('li');line.dataset.state=state;line.textContent=label;activity.list.append(line);
+      activity.summary.textContent='Working '+Math.max(1, Math.round((performance.now()-startedAt)/1000))+'s';
+      log.scrollTop=log.scrollHeight;
+      return line;
+    }
+    function beginActivity() {
+      const details=document.createElement('details');details.className='ws-local-activity';details.dataset.active='true';details.open=true;
+      const summary=document.createElement('summary');summary.textContent='Working…';const list=document.createElement('ul');details.append(summary,list);log.append(details);
+      activity={details,summary,list};
+    }
+    function endActivity(label='Worked for') {
+      if (!activity) return;
+      activity.summary.textContent=label+' '+Math.max(1, Math.round((performance.now()-startedAt)/1000))+'s';
+      activity.details.open=false;activity.details.dataset.active='false';activity=null;
+    }
+    function setProperties(open) {
+      side.dataset.companion=open?'properties':'assistant';
+      $('bw-local-agent-return').hidden=!open;
+      if (openMobile && open) openMobile(false);
+    }
+    $('bw-local-agent-properties').addEventListener('click',()=>setProperties(true));
+    $('bw-local-agent-return').addEventListener('click',()=>setProperties(false));
+    const handle=$('bw-local-agent-resize');
+    function setWidth(value) {const width=Math.min(580,Math.max(280,Math.min(window.innerWidth*.47,value)));side.style.setProperty('--local-assistant-width',width+'px'); resize();}
+    handle.addEventListener('pointerdown',event=>{
+      handle.setPointerCapture(event.pointerId);event.preventDefault();
+      const move=e=>setWidth(window.innerWidth-e.clientX);
+      handle.addEventListener('pointermove',move);
+      handle.addEventListener('pointerup',()=>handle.removeEventListener('pointermove',move),{once:true});
+      handle.addEventListener('pointercancel',()=>handle.removeEventListener('pointermove',move),{once:true});
+    });
+    handle.addEventListener('keydown',event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();setWidth(side.getBoundingClientRect().width+(event.key==='ArrowLeft'?20:-20));}});
+
+    panel.dataset.chatTheme='dark';
+    const thumbnail = $('bw-local-agent-thumbnail');
+    const fileInput = $('bw-local-agent-file');
+    const visionModels = new Set();
+    const mobile = $('bw-local-agent-mobile');
+    function openMobile(open) {
+      panel.dataset.mobileOpen = String(open);
+      mobile.setAttribute('aria-expanded', String(open));
+    }
+    mobile.addEventListener('click', () => openMobile(panel.dataset.mobileOpen !== 'true'));
+    $('bw-local-agent-close').addEventListener('click', () => openMobile(false));
+    function removeAttachment() {
+      attachment = null;
+      fileInput.value = '';
+      $('bw-local-agent-camera').value = '';
+      $('bw-local-agent-attachment').hidden = true;
+      thumbnail.getContext('2d').clearRect(0, 0, thumbnail.width, thumbnail.height);
+      sync();
+    }
+    async function attachFile(file) {
+      if (!file || busy || pending || attaching) return;
+      if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 12_000_000) {
+        append('Choose one JPEG, PNG or WebP picture under 12 MB.', 'error'); return;
+      }
+      attaching = true; sync();
+      try {
+        const bitmap = await createImageBitmap(file);
+        try {
+          if (bitmap.width * bitmap.height > 40_000_000) throw new Error('Choose an image below 40 megapixels.');
+          const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = 'white'; ctx.fillRect(0,0,canvas.width,canvas.height);
+          ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+          const jpeg = canvas.toDataURL('image/jpeg', .85).split(',')[1];
+          if (!jpeg || jpeg.length > 2_650_000) throw new Error('Picture is too large after compression. Try a smaller file.');
+          attachment = { name: file.name.slice(0,150), data: jpeg };
+          const t = thumbnail.getContext('2d');
+          t.clearRect(0,0,thumbnail.width,thumbnail.height);
+          const ratio = Math.min(thumbnail.width / canvas.width, thumbnail.height / canvas.height);
+          const tw = canvas.width * ratio, th = canvas.height * ratio;
+          t.drawImage(canvas,(thumbnail.width-tw)/2,(thumbnail.height-th)/2,tw,th);
+          $('bw-local-agent-filename').textContent = attachment.name;
+          $('bw-local-agent-attachment').hidden = false;
+        } finally { bitmap.close(); }
+      } catch (error) { append(String(error.message || error), 'error'); }
+      finally { attaching = false; sync(); }
+    }
+    $('bw-local-agent-attach').addEventListener('click', () => fileInput.click());
+    $('bw-local-agent-capture').addEventListener('click', () => $('bw-local-agent-camera').click());
+    for (const picker of [fileInput, $('bw-local-agent-camera')]) picker.addEventListener('change', () => attachFile(picker.files?.[0]));
+    $('bw-local-agent-remove').addEventListener('click', removeAttachment);
+    panel.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) { event.preventDefault(); panel.dataset.drag = 'true'; } });
+    panel.addEventListener('dragleave', () => { delete panel.dataset.drag; });
+    panel.addEventListener('drop', event => {
+      if (!event.dataTransfer?.files.length) return;
+      event.preventDefault(); delete panel.dataset.drag;
+      if (event.dataTransfer.files.length !== 1) { append('Attach one picture at a time.','error'); return; }
+      attachFile(event.dataTransfer.files[0]);
+    });
+    model.addEventListener('change', () => sync());
+    input.addEventListener('input', () => sync());
+    input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!sendButton.disabled) $('bw-local-agent-form').requestSubmit(); } });
+
     let busy = false;
-    const append = (text, role = 'assistant') => {
+    const append = (text, role = 'assistant', persist = true) => {
+      if(persist && (role==='user'||role==='assistant')) {history.push({role,content:text.slice(0,1200)});history=history.slice(-30);saveHistory();}
+      log.querySelector('.ws-local-intro')?.remove();
       const p = document.createElement('p');
       p.dataset.role = role;
       p.textContent = text;
+      if (role === 'user' && attachment && !/^confirm (box|cylinder) /i.test(text)) {
+        const img = document.createElement('canvas'); img.width = thumbnail.width; img.height = thumbnail.height;
+        img.setAttribute('aria-label','Picture attached to message'); img.getContext('2d').drawImage(thumbnail,0,0);
+        img.style.cssText = 'display:block;width:100px;height:70px;margin-top:6px;border-radius:4px';
+        p.appendChild(img);
+      }
       log.appendChild(p);
-      while (log.children.length > 12) log.firstChild.remove();
+      while (log.children.length > 45) log.firstChild.remove();
       log.scrollTop = log.scrollHeight;
     };
+    const nextAction = document.createElement('button');
+    nextAction.type='button'; nextAction.id='bw-local-agent-hall-next'; nextAction.className='ws-local-next-action'; nextAction.hidden=true;
+    review.before(nextAction);
+    nextAction.addEventListener('click',()=>{if(busy||pending||!online)return;input.value=hallStage==='assumptions'?'Preview this layout':'Propose example';$('bw-local-agent-form').requestSubmit();});
     const sync = () => {
-      sendButton.disabled = busy || !model.value || Boolean(pending);
+      nextAction.hidden=hallStage==='none'||busy||Boolean(pending);
+      nextAction.disabled=!online||Boolean(attachment)||attaching;
+      nextAction.textContent=hallStage==='assumptions'?'Preview this layout →':'Propose example →';
+      const unsupported = attachment && !visionModels.has(model.value);
+      sendButton.disabled = applying || (busy ? !controller || controller.signal.aborted : attaching || !online || !model.value || Boolean(pending) || (!input.value.trim() && !attachment) || Boolean(unsupported));
+      sendButton.dataset.working=String(busy && !applying);
+      sendButton.setAttribute('aria-label',busy && !applying?'Stop request':'Send message');
+      sendButton.title=busy && !applying?'Stop request':'Send message';
+      $('bw-local-agent-new').disabled=busy || Boolean(pending);
+      retryButton.hidden=!lastFailedPrompt || busy || Boolean(pending);
+      retryButton.disabled=!online;
+      side.setAttribute('aria-label',side.dataset.companion==='properties'?'Properties inspector':'CAD assistant');
+      $('bw-local-agent-attach').disabled = busy || attaching || Boolean(pending);
+      $('bw-local-agent-capture').disabled = busy || attaching || Boolean(pending);
+      $('bw-local-agent-remove').disabled = busy || attaching || Boolean(pending);
+      $('bw-local-agent-status').title = unsupported ? 'This model cannot read pictures. Choose a vision model, or remove the picture and type dimensions.' : 'Images and prompts are processed only by the local Ollama runner.';
+      $('bw-local-agent-status').textContent = busy ? (controller?.signal.aborted?'Stopping…':'Working locally') : attaching ? 'Preparing picture…' : !online ? 'Local server unavailable' : unsupported ? 'Select a vision model' : attachment ? 'Picture stays local' : '';
       $('bw-local-agent-refresh').disabled = busy;
       model.disabled = busy || Boolean(pending);
       $('bw-local-agent-apply').disabled = busy || !pending;
       $('bw-local-agent-cancel').disabled = busy || !pending;
       review.hidden = !pending;
+      if (pending) requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
     };
     const discard = () => {
       if (pending) {
+        if (pending.cameraBefore && !pending.keepCamera) {
+          camera.position.copy(pending.cameraBefore.position);orbit.target.copy(pending.cameraBefore.target);camera.near=pending.cameraBefore.near;camera.far=pending.cameraBefore.far;camera.updateProjectionMatrix();orbit.update();requestSceneRender();
+        }
         pending.service.cancelPreview(pending.preview.previewId);
         if (v6VisiblePreview?.previewId === pending.preview.previewId) cancelV6PreviewRecord();
       }
@@ -25895,32 +26054,69 @@
       try {
         const result = await fetch('/api/v1/local-agent', { headers, cache: 'no-store' });
         if (result.status === 404 && first) return;
-        panel.hidden = false;
+        panel.hidden = false; mobile.hidden = false;
         const data = await result.json();
         if (!result.ok) throw new Error(data.message || 'Local model unavailable.');
+        online = true;
         const selected = model.value;
         model.replaceChildren();
+        visionModels.clear();
+        for (const name of data.visionModels || []) visionModels.add(name);
         for (const name of data.models || []) {
           const option = document.createElement('option');
           option.value = name;
-          option.textContent = name;
+          const displayNames={'qwen2.5:7b-instruct':'Qwen 2.5 7B','qwen3-vl:4b-instruct':'Qwen 3-VL 4B','phi3:mini':'Phi 3 Mini','gemma:2b':'Gemma 2B'};
+          option.textContent = (displayNames[name] || name) + (visionModels.has(name) ? ' · vision' : ' · text');
+          option.title=name;
           model.appendChild(option);
         }
         model.value = Array.from(model.options).some(o => o.value === selected)
           ? selected : Array.from(model.options).find(o => o.value === 'qwen2.5:7b-instruct')?.value || model.options[0]?.value || '';
         if (!model.value) append('No local models installed. Install one in Ollama, then refresh.');
       } catch (error) {
-        model.replaceChildren();
-        append(String(error.message || error));
+        online=false;
+        panel.hidden=false; mobile.hidden=false;
+        if (first) append('Local CAD server or Ollama is unavailable. Refresh models after restarting the local service.', 'error');
       }
       sync();
     }
     $('bw-local-agent-refresh').addEventListener('click', () => refresh());
+    $('bw-local-agent-new').addEventListener('click',()=>{
+      if(busy||pending)return;
+      history=[];hallStage='none';lastFailedPrompt='';saveHistory();removeAttachment();restoreHistory();sync();
+    });
+    retryButton.addEventListener('click',async()=>{
+      if (!lastFailedPrompt || busy) return;
+      await refresh();
+      if(!online) return;
+      input.value=lastFailedPrompt;retrying=true;$('bw-local-agent-form').requestSubmit();
+    });
+    sendButton.addEventListener('click',event=>{
+      if (busy && controller && !applying) {event.preventDefault();controller.abort();sync();}
+    });
     const dimension = value => {
       if (typeof value !== 'number' || !Number.isFinite(value) || value < 0.001 || value > 10000) throw new Error('Invalid proposed dimension.');
       return value;
     };
     function buildOperation(proposal) {
+      if (proposal.action === 'hall-concept') {
+        if (documentHasContent()) throw new Error('Start an empty part before previewing the illustrative hall. Existing CAD will not be overwritten.');
+        // Fixed bounded concept, not arbitrary model-supplied coordinates.
+        const expected={id:'illustrative-hall-v1',floorWidth:8000,floorDepth:5000,displayBase:80,rackWidth:600,rackDepth:1000,rackHeight:2000,columns:4,rows:2,columnPitch:1000,rowPitch:2200};
+        const plan=proposal.plan;
+        if(!plan||Object.keys(expected).some(k=>plan[k]!==expected[k]))throw new Error('Unrecognized concept assumptions. Ask for the reviewed example again.');
+        const operations=[];
+        const box=(name,x,y,width,depth,z,height)=>({kind:'feature.extrude',input:{name,bodyName:name,resultPolicy:{kind:'new-body',bodyName:name},sketch:{shapes:[{kind:'rect',x,y,w:width,h:depth}],z},h:height}});
+        operations.push(box('Illustrative display base (not structural)',0,0,plan.floorWidth,plan.floorDepth,0,plan.displayBase));
+        for(let row=0;row<plan.rows;row++)for(let col=0;col<plan.columns;col++){
+          const x=(col-(plan.columns-1)/2)*plan.columnPitch,y=(row-(plan.rows-1)/2)*plan.rowPitch;
+          if(Math.abs(x)+plan.rackWidth/2>plan.floorWidth/2||Math.abs(y)+plan.rackDepth/2>plan.floorDepth/2)throw new Error('Concept envelope does not fit the floor.');
+          const n=row*plan.columns+col+1;
+          operations.push(box('Generic rack envelope '+String(n).padStart(2,'0'),x,y,plan.rackWidth,plan.rackDepth,plan.displayBase,plan.rackHeight));
+        }
+        if(plan.columnPitch<plan.rackWidth||plan.rowPitch<plan.rackDepth)throw new Error('Concept envelope geometry overlaps.');
+        return {operations,label:'Illustrative hall · 8 × 5 m floor + eight generic racks (not engineered)',hall:true,volumes:[plan.floorWidth*plan.floorDepth*plan.displayBase,...Array(plan.rows*plan.columns).fill(plan.rackWidth*plan.rackDepth*plan.rackHeight)]};
+      }
       if (proposal.action === 'parameter') {
         if (typeof proposal.name !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(proposal.name)) throw new Error('Invalid parameter name.');
         const value = dimension(proposal.value);
@@ -25949,48 +26145,106 @@
     const idle = () => mode.kind === 'idle' && !activeAgentConnection && !$('bw-v5-command')?.open;
     $('bw-local-agent-form').addEventListener('submit', async event => {
       event.preventDefault();
-      const prompt = input.value.trim();
-      if (!prompt || busy || pending || !model.value) return;
+      const prompt = input.value.trim() || (attachment ? 'Review this sketch and identify the dimensions I need to confirm.' : '');
+      if (!prompt || busy || attaching || pending || !model.value || !online) return;
+      if (attachment && !visionModels.has(model.value)) { append('This model cannot read pictures. Select an installed vision model or remove the picture and type the dimensions.', 'error'); return; }
       if (!idle() || v6VisiblePreview) { append('Finish the active command or agent session first.'); return; }
-      append(prompt, 'user');
+      const priorHistory = history.slice(-(retrying?13:12),retrying?-1:undefined);
+      if (!retrying) append(prompt, 'user');
+      retrying=false;
       input.value = '';
-      busy = true;
+      lastFailedPrompt='';
+      busy = true; startedAt = performance.now(); controller=new AbortController(); applying=false;
+      beginActivity();const requested=step('Request sent to local assistant','running');
       sync();
       const base = { projectId, revision: commandRevision, hash: currentDocumentHash() };
       let service = null, preview = null;
       try {
-        const result = await fetch('/api/v1/local-agent', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: model.value, prompt, parameters: (doc.parameters || []).slice(0, 100).map(p => ({ name: p.name, value: p.value })) }) });
+        const result = await fetch('/api/v1/local-agent', { method: 'POST', signal:controller.signal, headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: model.value, prompt, history:priorHistory, hallStage, ...(attachment ? { image: attachment.data } : {}), parameters: (doc.parameters || []).slice(0, 100).map(p => ({ name: p.name, value: p.value })) }) });
         const proposal = await result.json();
+        controller.signal.throwIfAborted();
         if (!result.ok) throw new Error(proposal.message || 'Local model request failed.');
-        append((proposal.action === 'answer' ? '' : 'Proposed (not applied): ') + String(proposal.message || ''));
-        if (proposal.action === 'answer') return;
+        requested.dataset.state='done';
+        hallStage=['offer','assumptions'].includes(proposal.hallStage)?proposal.hallStage:'none';saveHistory();
+        step(proposal.source==='confirmed-dimensions'?'Confirmed dimensions accepted':proposal.source==='concept-assumptions'?'Illustrative assumptions prepared':proposal.source==='concept-confirmation'?'Concept assumptions accepted':proposal.source==='concept-clarification'?'No confirmed layout':'Local model responded');
+        if (proposal.action === 'answer') {
+          endActivity();append(String(proposal.message || ''));hideWelcome();return;
+        }
+        const validation=step('Checking typed CAD operation','running');
+        if (attachment) removeAttachment();
         function unchanged() { return idle() && projectId === base.projectId && commandRevision === base.revision && currentDocumentHash() === base.hash && !v6VisiblePreview; }
         if (!unchanged()) throw new Error('Document changed while the model was responding. Ask again.');
-        const { operation, label } = buildOperation(proposal);
+        const built = buildOperation(proposal);
+        const {label}=built, operations=built.operations||[built.operation];
         const transaction = { transactionId: 'local-agent-' + newId(), label, expectedRevision: base.revision,
-          atomic: true, operations: [operation], metadata: { actor: 'agent', clientLabel: 'Local sidebar' } };
-        const permissions = { granted: ['project.edit'], projectIds: [base.projectId], operationKinds: [operation.kind] };
+          atomic: true, operations, metadata: { actor: 'agent', clientLabel: 'Local sidebar' } };
+        const permissions = { granted: ['project.edit'], projectIds: [base.projectId], operationKinds: [...new Set(operations.map(operation=>operation.kind))] };
         service = await ensureLiveAgentService();
         preview = await service.preview(transaction, permissions);
+        controller.signal.throwIfAborted();
+        validation.dataset.state='done';const exact=step('Rendering exact candidate','running');
         if (!unchanged()) throw new Error('Document changed during validation. Ask again.');
         const candidate = service.previewSnapshot(preview.previewId, preview.baseRevision);
         const candidateHash = v5RuntimeTools.studioV5CanonicalHash(candidate.project);
         const rendered = await isolatedKernelCall('rebuild', documentRevision, { document: candidate.project });
+        controller.signal.throwIfAborted();
         if (!unchanged() || rendered.errors?.length || rendered.effectiveDocumentHash !== candidateHash) throw new Error('Exact detached preview could not be rendered for the current document.');
+        if(built.hall){
+          const actual=(rendered.bodies||[]).map(body=>{
+            if(body.error || body.geometry?.valid!==true || body.geometry?.brepValid!==true || body.geometry?.solidCount!==1 || !body.mesh)throw new Error('Concept body failed exact geometry validation.');
+            return Number(body.geometry.volume);
+          }).sort((a,b)=>a-b);
+          const expected=[...built.volumes].sort((a,b)=>a-b);
+          if(actual.length!==expected.length||actual.some((volume,index)=>Math.abs(volume-expected[index])>Math.max(1,expected[index]*1e-7)))throw new Error('Concept geometry does not match the confirmed envelope dimensions.');
+        }
         v6VisiblePreview = { ...deepCopy(preview), visible: true, projectionProfile: VISIBLE_PROJECTION_PROFILE, transaction: deepCopy(transaction), transactionHash: 'fnv1a32:' + v6StableHash(transaction), highlightedEntities: [] };
         setV8PassivePreviewGeometry(rendered.bodies || [], { evidenceDocumentHash: rendered.effectiveDocumentHash });
         hideWelcome();
         requestSceneRender();
-        pending = { base, service, preview, permissions, label };
+        let cameraBefore=null;
+        if (built.hall && v8PassivePreviewGroup) {
+          cameraBefore={position:camera.position.clone(),target:orbit.target.clone(),near:camera.near,far:camera.far};
+          partGroup.updateMatrixWorld(true);
+          const bounds=new THREE.Box3().setFromObject(v8PassivePreviewGroup);
+          const center=bounds.getCenter(new THREE.Vector3()),radius=Math.max(1,bounds.getSize(new THREE.Vector3()).length()/2);
+          const angle=THREE.MathUtils.degToRad(camera.fov)/2, horizontal=Math.atan(Math.tan(angle)*camera.aspect);
+          const distance=radius/Math.sin(Math.min(angle,horizontal))*1.12;
+          const direction=new THREE.Vector3(1,.8,1.15).normalize();
+          orbit.target.copy(center);camera.position.copy(center).add(direction.multiplyScalar(distance));camera.near=Math.max(.1,radius/300);camera.far=Math.max(8000,distance+radius*4);camera.updateProjectionMatrix();orbit.update();requestSceneRender();
+        }
+        pending = { base, service, preview, permissions, label, cameraBefore, hall:built.hall };
+        exact.dataset.state='done';step('Preview ready; awaiting your approval');
+        endActivity();append('Proposed (not applied): '+label+'. The exact preview is visible; Apply is required to change the document.');
         $('bw-local-agent-evidence').textContent = label + ' · exact kernel validated · revision ' + base.revision + '. Project has not changed.';
       } catch (error) {
         if (preview && !pending) {
           service?.cancelPreview(preview.previewId);
           if (v6VisiblePreview?.previewId === preview.previewId) cancelV6PreviewRecord();
         }
-        append(String(error.message || error));
-      } finally { busy = false; sync(); }
+        const stopped=controller?.signal.aborted;
+        const active=activity?.list.querySelectorAll('[data-state=running]') || [];
+        active.forEach(line=>line.dataset.state=stopped?'stopped':'error');
+        if (stopped) {
+          // The browser aborts first; wait briefly for the server's actual
+          // inference lock to clear before accepting another request.
+          for(let i=0;i<15;i++){
+            try {
+              const health=await fetch('/api/v1/local-agent?health=1',{headers,cache:'no-store'});
+              if(health.ok && !(await health.json()).busy)break;
+            } catch {online=false;break;}
+            await new Promise(resolve=>setTimeout(resolve,250));
+          }
+          step('Stopped without applying changes','stopped');endActivity('Stopped after');append('Stopped. No project changes.','error');
+        }
+        else {
+          const failedNetwork=error instanceof TypeError || String(error.message||error).includes('Failed to fetch');
+          if (failedNetwork) online=false;
+          lastFailedPrompt=prompt;
+          step(failedNetwork?'Connection interrupted':'Request could not finish','error');endActivity('Stopped after');
+          append(failedNetwork?'The local CAD service disconnected. Your message is kept; refresh models, then Retry.':String(error.message || error),'error');
+        }
+      } finally { controller=null;busy = false; elapsed = Math.max(1, Math.round((performance.now() - startedAt) / 1000)); sync(); }
     });
     $('bw-local-agent-cancel').addEventListener('click', () => {
       discard();
@@ -26005,24 +26259,29 @@
         append('Preview expired or document changed. Generate a new proposal.');
         return;
       }
-      busy = true;
+      busy = true; applying=true;
       sync();
       try {
         const receipt = await record.service.commit(record.preview.previewId, record.base.revision, record.permissions);
+        record.keepCamera=true;if(record.hall){hallStage='none';saveHistory();}
         append('Applied: ' + record.label + '. Use Undo to revert.');
       } catch (error) {
         append('Apply result: ' + String(error.message || error) + '. Inspect the current document before retrying.');
-      } finally { discard(); busy = false; sync(); }
+      } finally { discard(); busy = false; applying=false; sync(); }
     });
     // Native edits and project changes must invalidate previously reviewed geometry.
     setInterval(() => {
+      if (!busy && historyProject!==projectId) {historyProject=projectId;removeAttachment();lastFailedPrompt='';restoreHistory();}
+      if (activity && busy) activity.summary.textContent='Working '+Math.max(1,Math.round((performance.now()-startedAt)/1000))+'s';
       if (pending && !busy && (projectId !== pending.base.projectId || commandRevision !== pending.base.revision ||
           currentDocumentHash() !== pending.base.hash || v6VisiblePreview?.previewId !== pending.preview.previewId)) {
         discard();
         append('Preview invalidated because the document changed.');
       }
     }, 500);
+    restoreHistory();
     await refresh(true);
+    setInterval(()=>{if(!busy&&!online)void refresh();},5000);
   }
 
   // --- boot ----------------------------------------------------------------

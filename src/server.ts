@@ -25,7 +25,7 @@ import {
 import { HeadlessSessionManager } from './headless-sessions.js';
 import type { PartModeHelpManifest } from './help.js';
 import { handleMcpRequest, MCP_PROTOCOL_VERSION } from './mcp.js';
-import { installedLocalModels, proposeLocalCad } from './local-agent.js';
+import { localAgentBusy, localAgentModelList, proposeLocalCad } from './local-agent.js';
 import { RelayError, RelayHub, type AgentIdentity } from './relay-hub.js';
 
 export interface ReleaseFileEntry {
@@ -1014,15 +1014,23 @@ function requestHandler(
         }
         if (req.method === 'GET') {
           if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') throw new HttpError(403, 'LOCAL_AGENT_ORIGIN', 'Cross-site request rejected.');
-          try { sendJson(req, res, 200, { models: await installedLocalModels() }); }
+          if (url.searchParams.get('health') === '1') {sendJson(req,res,200,{busy:localAgentBusy()});return;}
+          try { sendJson(req, res, 200, await localAgentModelList()); }
           catch { throw new HttpError(503, 'LOCAL_MODEL_UNAVAILABLE', 'Start Ollama and try again.'); }
           return;
         }
         if (req.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.', 'GET, POST');
         exactOriginRequired(req);
-        const input = await readJson(req, 24 * 1024);
-        try { sendJson(req, res, 200, await proposeLocalCad(input)); }
-        catch (error) { throw new HttpError(422, 'LOCAL_PROPOSAL_FAILED', error instanceof Error ? error.message : 'Local proposal failed.'); }
+        const input = await readJson(req, 2_850_000);
+        const controller = new AbortController();
+        const disconnected = () => { if (!res.writableEnded) controller.abort(); };
+        res.once('close', disconnected);
+        try {
+          const proposal = await proposeLocalCad(input, fetch, controller.signal);
+          if (!controller.signal.aborted) sendJson(req, res, 200, proposal);
+        } catch (error) {
+          if (!controller.signal.aborted) throw new HttpError(422, 'LOCAL_PROPOSAL_FAILED', error instanceof Error ? error.message : 'Local proposal failed.');
+        } finally { res.removeListener('close', disconnected); }
         return;
       }
       if (path === '/mcp') {
