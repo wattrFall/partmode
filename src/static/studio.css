@@ -5461,3 +5461,66 @@ body.cadstudio-route > main {
 #bw-local-agent-log {scroll-padding:7px;}
 #bw-local-agent-log p[data-role="user"]{width:fit-content;}
 .ws-local-agent[data-chat-theme="light"] .ws-local-intro p {color:#53645f!important;}
+
+/* Dedicated companion workspace. Native inspector is a deliberate alternate view. */
+.cadstudio-app .ws-side[data-companion="assistant"]{flex-basis:var(--local-assistant-width,390px);position:relative;overflow:hidden;border-left:1px solid #34414c;}
+#bw-side[data-companion="assistant"] > :not(#bw-local-agent):not(#bw-local-agent-mobile){display:none!important}
+#bw-side[data-companion="properties"] #bw-local-agent{display:none!important}
+#bw-side[data-companion="properties"] #bw-local-agent-return:not([hidden]){display:block;padding:9px;margin:4px 8px;color:#b7d4e5;background:#233747;border:1px solid #466275;border-radius:5px;}
+.ws-local-agent:not([hidden]){height:100%;min-height:0;flex:1;position:relative;padding:12px 16px 12px;gap:10px;border:0;background:#14181b;}
+#bw-local-agent-resize{position:absolute;left:0;top:0;bottom:0;width:6px;cursor:col-resize;z-index:2}
+#bw-local-agent-resize:hover,#bw-local-agent-resize:focus-visible{background:#5fa79b}
+.ws-local-header{justify-content:flex-end;min-height:28px;}
+.ws-local-header-actions{gap:3px;}
+.ws-local-header-actions button{width:29px;height:29px;padding:3px;font-size:18px;}
+.ws-local-header-actions button svg{display:block;margin:auto;}
+.ws-local-intro{margin:auto 0 12px;border:0;opacity:.9;padding:0;}
+.ws-local-intro h3{font-size:16px;}
+#bw-local-agent-log{gap:15px;padding:0 2px 4px;}
+#bw-local-agent-log p{font-size:13px;line-height:1.6;max-width:100%;}
+#bw-local-agent-log p[data-role=user]{max-width:82%;}
+.ws-local-activity{align-self:stretch;font-size:11px;color:#9fa8ae;flex-shrink:0;padding:0 1px;}
+.ws-local-activity summary{cursor:pointer;font-size:11px;line-height:1.5;}
+.ws-local-activity ul{list-style:none;padding:4px 0 1px 12px;margin:0;border-left:1px solid #4e5559;}
+.ws-local-activity li{position:relative;margin:5px 0;padding-left:10px;line-height:1.4;}
+.ws-local-activity li::before{content:'';position:absolute;left:-16px;top:5px;border-radius:50%;width:6px;height:6px;background:#83b0a4;}
+.ws-local-activity li[data-state=running]::before{background:#d7b575;}
+.ws-local-activity li[data-state=error]::before{background:#d78d76;}
+.ws-local-activity li[data-state=stopped]::before{background:#9ba6a7;}
+.ws-local-composer{flex:0 0 auto;border-radius:14px;padding:8px;background:#252b30;border-color:#3a434a;}
+.ws-local-composer textarea{min-height:50px;max-height:92px;font-size:13px;}
+.ws-local-composer-bar{gap:3px;flex-wrap:wrap;min-height:32px;}
+.ws-local-composer-bar select{min-width:0;max-width:142px;flex:0 1 142px;padding:2px 4px;color:#aab6ba;background:transparent;border:0;font-size:10px;}
+.ws-local-composer-bar small{font-size:10px;min-width:0;flex:1;}
+#bw-local-agent-send{margin-left:auto;background:#bb7853;border-color:#bb7853;color:#fff;border-radius:50%;width:32px;height:32px;}
+#bw-local-agent-send[data-working=true] svg{display:none;}
+#bw-local-agent-send[data-working=true]::after{content:'';width:11px;height:11px;background:currentColor;border-radius:2px;}
+#bw-local-agent-retry[hidden]{display:none}
+#bw-local-agent-retry:not([hidden]){font-size:11px;}
+#bw-local-agent-review{flex:0 0 auto;background:transparent;border-radius:0;border-top:1px solid #434d50;padding:9px 0 4px;font-size:12px}
+#bw-local-agent-review button{border-radius:7px;padding:8px 12px}
+#bw-local-agent-apply{background:#78aaa1;color:#132520;}
+.ws-local-agent[data-chat-theme=light]{background:#f7f7f4;color:#283630;}
+.ws-local-agent[data-chat-theme=light] .ws-local-activity{color:#63736d;}
+.ws-local-agent[data-chat-theme=light] .ws-local-activity ul{border-color:#d4dfd9;}
+.ws-local-agent[data-chat-theme=light] .ws-local-composer{background:#edeeeb;border-color:#cad2cd;}
+.ws-local-agent[data-chat-theme=light] .ws-local-composer-bar select{color:#4e625a;}
+.ws-local-agent[data-chat-theme=light] #bw-local-agent-send{background:#2c7d71;border-color:#2c7d71;color:white}
+.ws-local-agent[data-chat-theme=light] #bw-local-agent-review{background:transparent;border-color:#d2ddd6;}
+@media(max-width:760px){
+  .cadstudio-app .ws-side[data-companion="assistant"]{display:contents;}
+  #bw-side[data-companion="assistant"] #bw-local-agent[data-mobile-open=true]{height:min(72dvh,530px);padding:10px 13px;}
+  #bw-local-agent-resize{display:none;}
+  .ws-local-composer-bar select{max-width:120px;}
+}
+.ws-local-activity summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:24px;}
+.ws-local-activity summary::-webkit-details-marker{display:none;}
+.ws-local-activity summary::before{content:'';display:inline-block;width:11px;height:11px;border-radius:50%;background:#8ba69f;box-shadow:0 0 0 2px #8ba69f22;flex-shrink:0;}
+.ws-local-activity[data-active=true] summary::before{background:radial-gradient(circle at 34% 28%,#f9c9a3,#c16b46 72%);box-shadow:0 0 0 2px #c16b462e;animation:ws-local-orb 1.8s ease-in-out infinite;}
+.ws-local-activity summary::after{content:'›';font-size:14px;margin-left:auto;opacity:.7;transform:rotate(90deg);}
+.ws-local-activity[open] summary::after{transform:rotate(-90deg);}
+@keyframes ws-local-orb{0%,100%{transform:scale(.88);box-shadow:0 0 0 2px #c16b4626;}50%{transform:scale(1.12);box-shadow:0 0 0 5px #c16b4610;}}
+@media(prefers-reduced-motion:reduce){.ws-local-activity[data-active=true] summary::before{animation:none;}}
+#bw-side[data-companion="assistant"]{flex-basis:var(--local-assistant-width,390px);}
+.ws-local-activity[data-active=true] summary::before{width:17px;height:17px;}
+.ws-local-activity[data-active=true] summary{min-height:28px}

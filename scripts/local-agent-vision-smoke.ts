@@ -29,7 +29,7 @@ assert.equal(analysis.action,'answer');
 assert.match(analysis.message,/unverified/);
 assert.equal(imageCalls,1);
 const confirmed = await proposeLocalCad({model:visionModel,prompt:'confirm box 40 x 30 x 8 mm',parameters:[],image:validJpeg},transport as typeof fetch);
-assert.deepEqual(confirmed,{action:'box',message:'Using your confirmed dimensions, not inferred measurements.',width:40,depth:30,height:8});
+assert.deepEqual(confirmed,{action:'box',message:'Using your confirmed dimensions, not inferred measurements.',width:40,depth:30,height:8,source:'confirmed-dimensions'});
 assert.equal(imageCalls,1);
 console.log('Adapter: vision capability, unsupported-model rejection, JPEG validation and independent dimension confirmation passed.');
 
@@ -83,7 +83,7 @@ try {
   await page.type('#bw-local-agent-prompt','Review this hand-drawn part, and tell me what dimensions need confirmation.');
   const before=await page.evaluate(()=>(window as any).__bwStudio.canonicalHash());
   await page.click('#bw-local-agent-send');
-  await page.waitForFunction(()=>!((document.querySelector('#bw-local-agent-send') as HTMLButtonElement).disabled),{timeout:120000});
+  await page.waitForFunction(()=>{const e=document.querySelector('#bw-local-agent-send') as HTMLButtonElement;return !e.disabled&&e.dataset.working==='false'},{timeout:120000});
   assert.equal(await page.$eval('#bw-local-agent-review',el=>(el as HTMLElement).hidden),true);
   assert.equal(await page.$$eval('#bw-local-agent-log p[data-role=error]',els=>els.length),0);
   if (real) assert.match(await page.$eval('#bw-local-agent-log',el=>el.textContent||''),/Image reading \(unverified\)/);

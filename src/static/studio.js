@@ -25867,12 +25867,69 @@
     const headers = { 'x-partmode-local-agent': '1' };
     let pending = null;
     let attachment = null, attaching = false, startedAt = 0, elapsed = 0;
+    let online = false, controller = null, lastFailedPrompt = '', retrying = false, activity = null, historyProject = projectId, history = [];
+    let applying = false;
+    const side = panel.parentElement;
+    side.dataset.companion = 'assistant';
+    const retryButton = $('bw-local-agent-retry');
+    const storageKey = () => 'partmode-local-conversation-' + historyProject;
+    const saveHistory = () => { try { localStorage.setItem(storageKey(), JSON.stringify(history.slice(-30))); } catch {} };
+    function restoreHistory() {
+      history = [];
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]');
+        history = Array.isArray(saved) ? saved.filter(t => (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string').slice(-30).map(t=>({role:t.role,content:t.content.slice(0,1200)})) : [];
+      } catch {}
+      log.replaceChildren();
+      if (!history.length) {
+        const empty=document.createElement('div');empty.className='ws-local-intro';
+        const h=document.createElement('h3');h.textContent='What are we designing?';const p=document.createElement('p');p.textContent='Ask about a design or describe a change.';empty.append(h,p);log.append(empty);
+      }
+      for (const turn of history) append(turn.content, turn.role, false);
+    }
+    function step(label, state='done') {
+      if (!activity) return;
+      const line=document.createElement('li');line.dataset.state=state;line.textContent=label;activity.list.append(line);
+      activity.summary.textContent='Working '+Math.max(1, Math.round((performance.now()-startedAt)/1000))+'s';
+      log.scrollTop=log.scrollHeight;
+      return line;
+    }
+    function beginActivity() {
+      const details=document.createElement('details');details.className='ws-local-activity';details.dataset.active='true';details.open=true;
+      const summary=document.createElement('summary');summary.textContent='Working…';const list=document.createElement('ul');details.append(summary,list);log.append(details);
+      activity={details,summary,list};
+    }
+    function endActivity(label='Worked for') {
+      if (!activity) return;
+      activity.summary.textContent=label+' '+Math.max(1, Math.round((performance.now()-startedAt)/1000))+'s';
+      activity.details.open=false;activity.details.dataset.active='false';activity=null;
+    }
+    function setProperties(open) {
+      side.dataset.companion=open?'properties':'assistant';
+      $('bw-local-agent-return').hidden=!open;
+      if (openMobile && open) openMobile(false);
+    }
+    $('bw-local-agent-properties').addEventListener('click',()=>setProperties(true));
+    $('bw-local-agent-return').addEventListener('click',()=>setProperties(false));
+    const handle=$('bw-local-agent-resize');
+    function setWidth(value) {const width=Math.min(580,Math.max(280,Math.min(window.innerWidth*.47,value)));side.style.setProperty('--local-assistant-width',width+'px'); resize();}
+    handle.addEventListener('pointerdown',event=>{
+      handle.setPointerCapture(event.pointerId);event.preventDefault();
+      const move=e=>setWidth(window.innerWidth-e.clientX);
+      handle.addEventListener('pointermove',move);
+      handle.addEventListener('pointerup',()=>handle.removeEventListener('pointermove',move),{once:true});
+      handle.addEventListener('pointercancel',()=>handle.removeEventListener('pointermove',move),{once:true});
+    });
+    handle.addEventListener('keydown',event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();setWidth(side.getBoundingClientRect().width+(event.key==='ArrowLeft'?20:-20));}});
+
     // Default follows the surrounding CAD palette; optional session-only override.
     const themeButton = $('bw-local-agent-theme');
     const surrounding = getComputedStyle(panel.parentElement).backgroundColor.match(/\d+(?:\.\d+)?/g)?.slice(0,3).map(Number);
-    panel.dataset.chatTheme = surrounding && (surrounding[0]*.299 + surrounding[1]*.587 + surrounding[2]*.114)>145 ? 'light':'dark';
+    panel.dataset.chatTheme = 'light';
+    try { panel.dataset.chatTheme=localStorage.getItem('partmode-local-assistant-theme') || 'light'; } catch {}
     themeButton.addEventListener('click', () => {
       panel.dataset.chatTheme = panel.dataset.chatTheme === 'dark' ? 'light' : 'dark';
+      try {localStorage.setItem('partmode-local-assistant-theme',panel.dataset.chatTheme);} catch {}
       themeButton.setAttribute('aria-label', 'Switch assistant to ' + (panel.dataset.chatTheme === 'dark' ? 'light' : 'dark') + ' theme');
     });
     const thumbnail = $('bw-local-agent-thumbnail');
@@ -25941,7 +25998,9 @@
     input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!sendButton.disabled) $('bw-local-agent-form').requestSubmit(); } });
 
     let busy = false;
-    const append = (text, role = 'assistant') => {
+    const append = (text, role = 'assistant', persist = true) => {
+      if(persist && (role==='user'||role==='assistant')) {history.push({role,content:text.slice(0,1200)});history=history.slice(-30);saveHistory();}
+      log.querySelector('.ws-local-intro')?.remove();
       const p = document.createElement('p');
       p.dataset.role = role;
       p.textContent = text;
@@ -25952,17 +26011,24 @@
         p.appendChild(img);
       }
       log.appendChild(p);
-      while (log.children.length > 12) log.firstChild.remove();
+      while (log.children.length > 45) log.firstChild.remove();
       log.scrollTop = log.scrollHeight;
     };
     const sync = () => {
       const unsupported = attachment && !visionModels.has(model.value);
-      sendButton.disabled = busy || attaching || !model.value || Boolean(pending) || (!input.value.trim() && !attachment) || Boolean(unsupported);
+      sendButton.disabled = applying || (busy ? !controller || controller.signal.aborted : attaching || !online || !model.value || Boolean(pending) || (!input.value.trim() && !attachment) || Boolean(unsupported));
+      sendButton.dataset.working=String(busy && !applying);
+      sendButton.setAttribute('aria-label',busy && !applying?'Stop request':'Send message');
+      sendButton.title=busy && !applying?'Stop request':'Send message';
+      $('bw-local-agent-new').disabled=busy || Boolean(pending);
+      retryButton.hidden=!lastFailedPrompt || busy || Boolean(pending);
+      retryButton.disabled=!online;
+      side.setAttribute('aria-label',side.dataset.companion==='properties'?'Properties inspector':'CAD assistant');
       $('bw-local-agent-attach').disabled = busy || attaching || Boolean(pending);
       $('bw-local-agent-capture').disabled = busy || attaching || Boolean(pending);
       $('bw-local-agent-remove').disabled = busy || attaching || Boolean(pending);
       $('bw-local-agent-status').title = unsupported ? 'This model cannot read pictures. Choose a vision model, or remove the picture and type dimensions.' : 'Images and prompts are processed only by the local Ollama runner.';
-      $('bw-local-agent-status').textContent = busy ? 'Thinking locally…' : attaching ? 'Preparing picture…' : unsupported ? 'Select a vision model' : attachment ? 'Picture stays on this Mac' : elapsed ? 'Worked for ' + elapsed + 's · local' : 'Local · no API credits';
+      $('bw-local-agent-status').textContent = busy ? (controller?.signal.aborted?'Stopping…':'Working locally') : attaching ? 'Preparing picture…' : !online ? 'Local server unavailable' : unsupported ? 'Select a vision model' : attachment ? 'Picture stays local' : '';
       $('bw-local-agent-refresh').disabled = busy;
       model.disabled = busy || Boolean(pending);
       $('bw-local-agent-apply').disabled = busy || !pending;
@@ -25985,6 +26051,7 @@
         panel.hidden = false; mobile.hidden = false;
         const data = await result.json();
         if (!result.ok) throw new Error(data.message || 'Local model unavailable.');
+        online = true;
         const selected = model.value;
         model.replaceChildren();
         visionModels.clear();
@@ -25999,12 +26066,26 @@
           ? selected : Array.from(model.options).find(o => o.value === 'qwen2.5:7b-instruct')?.value || model.options[0]?.value || '';
         if (!model.value) append('No local models installed. Install one in Ollama, then refresh.');
       } catch (error) {
-        model.replaceChildren();
-        append(String(error.message || error), 'error');
+        online=false;
+        panel.hidden=false; mobile.hidden=false;
+        if (first) append('Local CAD server or Ollama is unavailable. Refresh models after restarting the local service.', 'error');
       }
       sync();
     }
     $('bw-local-agent-refresh').addEventListener('click', () => refresh());
+    $('bw-local-agent-new').addEventListener('click',()=>{
+      if(busy||pending)return;
+      history=[];lastFailedPrompt='';saveHistory();removeAttachment();restoreHistory();sync();
+    });
+    retryButton.addEventListener('click',async()=>{
+      if (!lastFailedPrompt || busy) return;
+      await refresh();
+      if(!online) return;
+      input.value=lastFailedPrompt;retrying=true;$('bw-local-agent-form').requestSubmit();
+    });
+    sendButton.addEventListener('click',event=>{
+      if (busy && controller && !applying) {event.preventDefault();controller.abort();sync();}
+    });
     const dimension = value => {
       if (typeof value !== 'number' || !Number.isFinite(value) || value < 0.001 || value > 10000) throw new Error('Invalid proposed dimension.');
       return value;
@@ -26039,22 +26120,31 @@
     $('bw-local-agent-form').addEventListener('submit', async event => {
       event.preventDefault();
       const prompt = input.value.trim() || (attachment ? 'Review this sketch and identify the dimensions I need to confirm.' : '');
-      if (!prompt || busy || attaching || pending || !model.value) return;
+      if (!prompt || busy || attaching || pending || !model.value || !online) return;
       if (attachment && !visionModels.has(model.value)) { append('This model cannot read pictures. Select an installed vision model or remove the picture and type the dimensions.', 'error'); return; }
       if (!idle() || v6VisiblePreview) { append('Finish the active command or agent session first.'); return; }
-      append(prompt, 'user');
+      const priorHistory = history.slice(-(retrying?13:12),retrying?-1:undefined);
+      if (!retrying) append(prompt, 'user');
+      retrying=false;
       input.value = '';
-      busy = true; startedAt = performance.now();
+      lastFailedPrompt='';
+      busy = true; startedAt = performance.now(); controller=new AbortController(); applying=false;
+      beginActivity();const requested=step('Request sent to local assistant','running');
       sync();
       const base = { projectId, revision: commandRevision, hash: currentDocumentHash() };
       let service = null, preview = null;
       try {
-        const result = await fetch('/api/v1/local-agent', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: model.value, prompt, ...(attachment ? { image: attachment.data } : {}), parameters: (doc.parameters || []).slice(0, 100).map(p => ({ name: p.name, value: p.value })) }) });
+        const result = await fetch('/api/v1/local-agent', { method: 'POST', signal:controller.signal, headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: model.value, prompt, history:priorHistory, ...(attachment ? { image: attachment.data } : {}), parameters: (doc.parameters || []).slice(0, 100).map(p => ({ name: p.name, value: p.value })) }) });
         const proposal = await result.json();
+        controller.signal.throwIfAborted();
         if (!result.ok) throw new Error(proposal.message || 'Local model request failed.');
-        append((proposal.action === 'answer' ? '' : 'Proposed (not applied): ') + String(proposal.message || ''));
-        if (proposal.action === 'answer') return;
+        requested.dataset.state='done';step(proposal.source==='confirmed-dimensions'?'Confirmed dimensions accepted':'Local model responded');
+        if (proposal.action === 'answer') {
+          endActivity();append(String(proposal.message || ''));hideWelcome();return;
+        }
+        const modelText=String(proposal.message || '');
+        const validation=step('Checking typed CAD operation','running');
         if (attachment) removeAttachment();
         function unchanged() { return idle() && projectId === base.projectId && commandRevision === base.revision && currentDocumentHash() === base.hash && !v6VisiblePreview; }
         if (!unchanged()) throw new Error('Document changed while the model was responding. Ask again.');
@@ -26064,24 +26154,50 @@
         const permissions = { granted: ['project.edit'], projectIds: [base.projectId], operationKinds: [operation.kind] };
         service = await ensureLiveAgentService();
         preview = await service.preview(transaction, permissions);
+        controller.signal.throwIfAborted();
+        validation.dataset.state='done';const exact=step('Rendering exact candidate','running');
         if (!unchanged()) throw new Error('Document changed during validation. Ask again.');
         const candidate = service.previewSnapshot(preview.previewId, preview.baseRevision);
         const candidateHash = v5RuntimeTools.studioV5CanonicalHash(candidate.project);
         const rendered = await isolatedKernelCall('rebuild', documentRevision, { document: candidate.project });
+        controller.signal.throwIfAborted();
         if (!unchanged() || rendered.errors?.length || rendered.effectiveDocumentHash !== candidateHash) throw new Error('Exact detached preview could not be rendered for the current document.');
         v6VisiblePreview = { ...deepCopy(preview), visible: true, projectionProfile: VISIBLE_PROJECTION_PROFILE, transaction: deepCopy(transaction), transactionHash: 'fnv1a32:' + v6StableHash(transaction), highlightedEntities: [] };
         setV8PassivePreviewGeometry(rendered.bodies || [], { evidenceDocumentHash: rendered.effectiveDocumentHash });
         hideWelcome();
         requestSceneRender();
         pending = { base, service, preview, permissions, label };
+        exact.dataset.state='done';step('Preview ready; awaiting your approval');
+        endActivity();append('Proposed (not applied): '+modelText);
         $('bw-local-agent-evidence').textContent = label + ' · exact kernel validated · revision ' + base.revision + '. Project has not changed.';
       } catch (error) {
         if (preview && !pending) {
           service?.cancelPreview(preview.previewId);
           if (v6VisiblePreview?.previewId === preview.previewId) cancelV6PreviewRecord();
         }
-        append(String(error.message || error), 'error');
-      } finally { busy = false; elapsed = Math.max(1, Math.round((performance.now() - startedAt) / 1000)); sync(); }
+        const stopped=controller?.signal.aborted;
+        const active=activity?.list.querySelectorAll('[data-state=running]') || [];
+        active.forEach(line=>line.dataset.state=stopped?'stopped':'error');
+        if (stopped) {
+          // The browser aborts first; wait briefly for the server's actual
+          // inference lock to clear before accepting another request.
+          for(let i=0;i<15;i++){
+            try {
+              const health=await fetch('/api/v1/local-agent?health=1',{headers,cache:'no-store'});
+              if(health.ok && !(await health.json()).busy)break;
+            } catch {online=false;break;}
+            await new Promise(resolve=>setTimeout(resolve,250));
+          }
+          step('Stopped without applying changes','stopped');endActivity('Stopped after');append('Stopped. No project changes.','error');
+        }
+        else {
+          const failedNetwork=error instanceof TypeError || String(error.message||error).includes('Failed to fetch');
+          if (failedNetwork) online=false;
+          lastFailedPrompt=prompt;
+          step(failedNetwork?'Connection interrupted':'Request could not finish','error');endActivity('Stopped after');
+          append(failedNetwork?'The local CAD service disconnected. Your message is kept; refresh models, then Retry.':String(error.message || error),'error');
+        }
+      } finally { controller=null;busy = false; elapsed = Math.max(1, Math.round((performance.now() - startedAt) / 1000)); sync(); }
     });
     $('bw-local-agent-cancel').addEventListener('click', () => {
       discard();
@@ -26096,24 +26212,28 @@
         append('Preview expired or document changed. Generate a new proposal.');
         return;
       }
-      busy = true;
+      busy = true; applying=true;
       sync();
       try {
         const receipt = await record.service.commit(record.preview.previewId, record.base.revision, record.permissions);
         append('Applied: ' + record.label + '. Use Undo to revert.');
       } catch (error) {
         append('Apply result: ' + String(error.message || error) + '. Inspect the current document before retrying.');
-      } finally { discard(); busy = false; sync(); }
+      } finally { discard(); busy = false; applying=false; sync(); }
     });
     // Native edits and project changes must invalidate previously reviewed geometry.
     setInterval(() => {
+      if (!busy && historyProject!==projectId) {historyProject=projectId;removeAttachment();lastFailedPrompt='';restoreHistory();}
+      if (activity && busy) activity.summary.textContent='Working '+Math.max(1,Math.round((performance.now()-startedAt)/1000))+'s';
       if (pending && !busy && (projectId !== pending.base.projectId || commandRevision !== pending.base.revision ||
           currentDocumentHash() !== pending.base.hash || v6VisiblePreview?.previewId !== pending.preview.previewId)) {
         discard();
         append('Preview invalidated because the document changed.');
       }
     }, 500);
+    restoreHistory();
     await refresh(true);
+    setInterval(()=>{if(!busy&&!online)void refresh();},5000);
   }
 
   // --- boot ----------------------------------------------------------------

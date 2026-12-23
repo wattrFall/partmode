@@ -633,12 +633,14 @@
         </div>
         <aside class="ws-side" id="bw-side" aria-label="Properties inspector">
           <div class="ws-panel-cap"><span>INSPECTOR</span><small>Selection properties</small></div>
+          <button id="bw-local-agent-return" type="button" hidden>Open assistant</button>
           <button class="ws-local-mobile" type="button" id="bw-local-agent-mobile" aria-controls="bw-local-agent" aria-expanded="false" hidden>Assistant</button>
           <section class="wsp ws-local-agent" id="bw-local-agent" aria-labelledby="bw-local-agent-title" hidden>
-            <header class="ws-local-header"><div class="ws-local-brand"><span class="ws-local-mark" aria-hidden="true">✧</span><div><h2 id="bw-local-agent-title">Design assistant</h2><span><i></i> Private · on-device</span></div></div>
-              <div class="ws-local-header-actions"><button type="button" id="bw-local-agent-theme" aria-label="Switch assistant to light theme" title="Switch assistant theme">◐</button><button type="button" id="bw-local-agent-close" aria-label="Close assistant">×</button></div></header>
-            <div class="ws-local-model"><select id="bw-local-agent-model" aria-label="Local Ollama model"></select><button type="button" id="bw-local-agent-refresh" aria-label="Refresh installed models" title="Refresh installed models">↻</button></div>
-            <div id="bw-local-agent-log" role="log" aria-live="polite" aria-label="Assistant conversation"><div class="ws-local-intro"><h3>What are we designing?</h3><p>Describe a simple part or attach a sketch. I'll ask about dimensions and preview editable geometry before making changes.</p></div></div>
+            <div id="bw-local-agent-resize" role="separator" aria-label="Resize assistant" aria-orientation="vertical" tabindex="0"></div>
+            <header class="ws-local-header"><h2 class="ws-visually-hidden" id="bw-local-agent-title">Assistant workspace</h2>
+              <div class="ws-local-header-actions"><button type="button" id="bw-local-agent-new" aria-label="New chat" title="New chat">＋</button><button type="button" id="bw-local-agent-properties" aria-label="Open CAD properties" title="CAD properties"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16M6 8h5M6 12h5"/></svg></button>
+              <button type="button" id="bw-local-agent-theme" aria-label="Switch assistant theme" title="Switch assistant theme">◐</button><button type="button" id="bw-local-agent-close" aria-label="Close assistant">×</button></div></header>
+            <div id="bw-local-agent-log" role="log" aria-live="polite" aria-label="Assistant conversation"><div class="ws-local-intro"><h3>What are we designing?</h3><p>Ask about a design or describe a change.</p></div></div>
             <div id="bw-local-agent-review" hidden>
               <strong><span aria-hidden="true">◇</span> Exact CAD proposal</strong>
               <p id="bw-local-agent-evidence"></p>
@@ -647,12 +649,12 @@
             <form id="bw-local-agent-form" class="ws-local-composer">
               <div class="ws-local-attachment" id="bw-local-agent-attachment" hidden><canvas id="bw-local-agent-thumbnail" width="100" height="70" aria-label="Attached image preview"></canvas><span id="bw-local-agent-filename"></span><button type="button" id="bw-local-agent-remove" aria-label="Remove attachment">×</button></div>
               <label class="ws-visually-hidden" for="bw-local-agent-prompt">Message</label>
-              <textarea id="bw-local-agent-prompt" rows="3" maxlength="2000" placeholder="Describe a part or ask about a sketch…"></textarea>
+              <textarea id="bw-local-agent-prompt" rows="3" maxlength="2000" placeholder="Describe a change, or ask a question…"></textarea>
               <div class="ws-local-composer-bar"><input type="file" id="bw-local-agent-file" accept="image/jpeg,image/png,image/webp" hidden>
               <input type="file" id="bw-local-agent-camera" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
               <button type="button" id="bw-local-agent-attach" title="Attach picture" aria-label="Attach picture"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L14 3a3.5 3.5 0 1 1 5 5L9.5 17.5a2 2 0 1 1-3-3L15 6"/></svg></button>
               <button type="button" id="bw-local-agent-capture" title="Take picture" aria-label="Take picture">📷</button>
-              <small id="bw-local-agent-status" role="status">Local · no API credits</small>
+              <select id="bw-local-agent-model" aria-label="Local Ollama model"></select><button type="button" id="bw-local-agent-refresh" aria-label="Refresh installed models" title="Refresh installed models">↻</button><small id="bw-local-agent-status" role="status">Local</small><button type="button" id="bw-local-agent-retry" hidden>Retry</button>
               <button type="submit" id="bw-local-agent-send" aria-label="Send message" title="Send message" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div>
             </form>
           </section>
